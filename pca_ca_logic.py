@@ -1,0 +1,153 @@
+import numpy as np
+from scipy.cluster.vq import kmeans2
+import scipy.spatial
+
+class PCACALogic:
+    """
+    Handles Principal Component Analysis (PCA) and Cluster Analysis (CA)
+    for spectral image stacks.
+    """
+    def __init__(self, data_3d, energies):
+        """
+        :param data_3d: 3D numpy array (nx, ny, nz)
+        :param energies: 1D numpy array of energies
+        """
+        self.nx, self.ny, self.nz = data_3d.shape
+        self.energies = energies
+        # Flattened version: (n_pixels, n_energies)
+        self.data_flat = np.reshape(data_3d, (self.nx * self.ny, self.nz), order='F')
+        
+        # Spectral normalization (unit norm per pixel)
+        self.norms = np.linalg.norm(self.data_flat, axis=1)
+        # Avoid division by zero
+        self.norms[self.norms == 0] = 1e-10
+        self.data_normalized = self.data_flat / self.norms[:, np.newaxis]
+        
+        # Results storage
+        self.eigenvals = None
+        self.eigenvecs = None
+        self.eigenimages = None
+        self.variance_ratios = None
+        
+        self.cluster_map = None
+        self.cluster_spectra = None
+        self.clusters_calculated = False
+
+    def calculate_pca(self, use_normalization=True):
+        """
+        Calculates PCA using the covariance matrix.
+        """
+        data = self.data_normalized if use_normalization else self.data_flat
+        
+        # Covariance matrix (unscaled)
+        # data.T is (n_energies, n_pixels), data is (n_pixels, n_energies)
+        # cov is (n_energies, n_energies)
+        cov = np.dot(data.T, data)
+        
+        # Eigen decomposition
+        evals, evecs = np.linalg.eigh(cov)
+        
+        # Sort in descending order
+        idx = np.argsort(evals)[::-1]
+        self.eigenvals = evals[idx]
+        self.eigenvecs = evecs[:, idx]
+        
+        # Calculate Eigenimages by projecting data onto eigenvectors
+        # (n_pixels, n_energies) dot (n_energies, n_energies) -> (n_pixels, n_energies)
+        eigenimages_flat = np.dot(data, self.eigenvecs)
+        self.eigenimages = np.reshape(eigenimages_flat, (self.nx, self.ny, self.nz), order='F')
+        
+        # Variance ratio
+        total_var = np.sum(self.eigenvals)
+        if total_var > 0:
+            self.variance_ratios = self.eigenvals / total_var
+        else:
+            self.variance_ratios = np.zeros_like(self.eigenvals)
+            
+        return self.eigenvals, self.variance_ratios
+
+    def calculate_clusters(self, n_clusters, n_components=5, use_weighting=True, gamma=0.0):
+        """
+        Performs K-means clustering on a subset of PCA components.
+        
+        :param n_clusters: Number of clusters to find.
+        :param n_components: Number of PCA components to use for clustering.
+        :param use_weighting: If True, weight components by their eigenvalue ratio (Mantis style).
+        :param gamma: Mantis scaling factor (0.0 means unweighted).
+        """
+        if self.eigenimages is None:
+            self.calculate_pca()
+            
+        nc = min(n_components, self.nz)
+        npixels = self.nx * self.ny
+        
+        # Extract components and apply weighting
+        od_reduced = np.zeros((npixels, nc))
+        for i in range(nc):
+            eimage = np.reshape(self.eigenimages[:, :, i], (npixels,), order='F')
+            
+            if use_weighting and self.eigenvals[0] > 0 and self.eigenvals[i] > 0:
+                # Mantis weighting: subtract DC and scale by eigenvalue ratio
+                dc_offset = np.mean(eimage)
+                weight = (self.eigenvals[0] / self.eigenvals[i])**gamma
+                od_reduced[:, i] = (eimage - dc_offset) * weight
+            else:
+                od_reduced[:, i] = eimage
+
+        # Perform K-means
+        centroids, label_indices = kmeans2(od_reduced, n_clusters, iter=100, minit='points')
+        
+        # Reshape labels to map
+        self.cluster_map = np.reshape(label_indices, (self.nx, self.ny), order='F')
+        
+        # Calculate cluster average spectra (from original flattened data)
+        self.cluster_spectra = np.zeros((n_clusters, self.nz))
+        self.cluster_sizes = np.zeros(n_clusters, dtype=int)
+        
+        for i in range(n_clusters):
+            mask = (label_indices == i)
+            self.cluster_sizes[i] = np.sum(mask)
+            if self.cluster_sizes[i] > 0:
+                self.cluster_spectra[i, :] = np.mean(self.data_flat[mask, :], axis=0)
+        
+        # Sort clusters by size (descending) like Mantis
+        sort_idx = np.argsort(self.cluster_sizes)[::-1]
+        
+        # Re-map labels
+        new_map = np.zeros_like(self.cluster_map)
+        new_spectra = np.zeros_like(self.cluster_spectra)
+        for new_val, old_val in enumerate(sort_idx):
+            new_map[self.cluster_map == old_val] = new_val
+            new_spectra[new_val, :] = self.cluster_spectra[old_val, :]
+            
+        self.cluster_map = new_map
+        self.cluster_spectra = new_spectra
+        self.clusters_calculated = True
+        
+        return self.cluster_map, self.cluster_spectra
+
+    def get_scree_elbow(self):
+        """
+        Finds the 'elbow' in the scree plot using distance to a line between endpoints.
+        """
+        if self.eigenvals is None:
+            return 0
+            
+        max_p = min(20, self.nz - 1)
+        if max_p < 2: return 1
+        
+        y = np.log10(np.maximum(self.eigenvals[:max_p+1], 1e-10))
+        x = np.arange(max_p + 1)
+        
+        # Endpoints
+        p1 = np.array([x[0], y[0]])
+        p2 = np.array([x[-1], y[-1]])
+        
+        # Distances from each point to the line p1-p2
+        distances = []
+        for i in range(len(x)):
+            p0 = np.array([x[i], y[i]])
+            d = np.abs(np.cross(p2-p1, p1-p0)) / np.linalg.norm(p2-p1)
+            distances.append(d)
+            
+        return np.argmax(distances) + 1

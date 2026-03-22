@@ -1,0 +1,1564 @@
+import tkinter as tk
+from tkinter import messagebox, simpledialog, filedialog
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.widgets import RectangleSelector, PolygonSelector, Cursor
+from matplotlib.path import Path
+import copy
+import os
+import re
+
+from axis_com import AXIS_STATE, BUFFER_COLORS
+from plotbuf import PlotBuf
+from ax_overplot import OverplotDialog
+from ax_spectra_ops import SpectraOpsDialog
+from ax_rgb_composite import RGBCompositeDialog
+from axis_log import log
+from ax_zoom_dialog import ZoomDialog
+from ncb_load import ncb_load
+from ncb_save import ncb_save
+from axb_load import axb_load
+from read_raw_image import read_raw_image
+from tif_load import tif_load
+from spc_load import spc_load
+from spc_save import spc_save
+from ax_file_load import ax_file_load
+from ax_sdf import ax_sdf
+from ax_nexus import ax_nexus
+from axb_save import axb_save
+from ax_9pad import ax_9pad
+from ax_calibration import CalibrationDialog
+from ax_stack_fit import StackFitDialog
+from ax_clip_dialog import ClipNumericalDialog, ClipHistogramDialog
+from ax_mask_dialog import GenerateMaskDialog
+from peem_load import peem_load
+from img_save import img_save
+from img_load import img_load
+from ax_sf_dialog import ScatteringFactorsDialog
+from ax_regress_spectra import ax_regress_spectra
+from ax_multi_roi import launch_multi_roi
+from ax_stack_ops import launch_stack_ops
+
+class AxisAppMixin2:
+    def _open_stack_fit(self):
+        stack = AXIS_STATE.get('Stack')
+        use_current = False
+        if stack:
+            use_current = messagebox.askyesno("Select Stack", "Use currently loaded stack?")
+        
+        if not use_current:
+            stack = ncb_load()
+            if not stack or stack.get('t') != '3d':
+                return
+        
+        ref_spectra = []
+        
+        # Ask to load from PAR file
+        use_par = messagebox.askyesno("Load Spectra", "Load reference spectra from a parameter (.par) file?")
+        
+        if use_par:
+            par_file = filedialog.askopenfilename(
+                title="Select Parameter File",
+                filetypes=[("Parameter files", "*.par"), ("All files", "*.*")]
+            )
+            if par_file:
+                try:
+                    with open(par_file, 'r') as f:
+                        lines = [line.strip() for line in f if line.strip()]
+                    
+                    base_dir = os.path.dirname(par_file)
+                    for line in lines:
+                        spec_path = line
+                        if not os.path.isabs(spec_path):
+                            spec_path = os.path.join(base_dir, spec_path)
+                        
+                        if os.path.exists(spec_path):
+                            spec = spc_load(filename=spec_path, silent=True)
+                            if spec and spec.get('t') == '1d':
+                                spec['path'] = spec_path
+                                # Use filename as label
+                                name = os.path.splitext(os.path.basename(spec_path))[0]
+                                if not spec.get('dl') or spec.get('dl').startswith('%'):
+                                     spec['dl'] = name
+                                ref_spectra.append(spec)
+                                log(f"Loaded ref from par: {name}")
+                            else:
+                                log(f"Failed to load spectrum from par: {spec_path}")
+                        else:
+                            log(f"Spectrum file not found: {spec_path}")
+                    
+                    if not ref_spectra:
+                        messagebox.showerror("Error", "No valid spectra loaded from .par file.")
+                        return
+                        
+                except Exception as e:
+                    messagebox.showerror("Error", f"Failed to read .par file: {e}")
+                    return
+            else:
+                return # Cancelled par load
+        else:
+            # Manual Load
+            n_refs = simpledialog.askinteger("Reference Spectra", "How many reference spectra do you want to fit?", minvalue=1, maxvalue=10)
+            if not n_refs: return
+            
+            for i in range(n_refs):
+                messagebox.showinfo("Load Spectrum", f"Please select file for Reference Spectrum {i+1}")
+                # Use spc_load() directly to get correct file dialog
+                spec = spc_load()
+                if not spec or spec.get('t') != '1d':
+                    messagebox.showerror("Error", f"Failed to load spectrum {i+1}. Aborting.")
+                    return
+                # Use filename as label if available
+                if spec.get('path'):
+                    name = os.path.splitext(os.path.basename(spec['path']))[0]
+                    spec['dl'] = name
+                ref_spectra.append(spec)
+            
+            # Ask to save PAR
+            if messagebox.askyesno("Save Parameters", "Save this set of spectra to a .par file?"):
+                par_save_path = filedialog.asksaveasfilename(
+                    title="Save Parameter File",
+                    defaultextension=".par",
+                    filetypes=[("Parameter files", "*.par"), ("All files", "*.*")]
+                )
+                if par_save_path:
+                    try:
+                        with open(par_save_path, 'w') as f:
+                            for spec in ref_spectra:
+                                path = spec.get('path', spec.get('dl'))
+                                f.write(f"{path}\n")
+                        log(f"Saved parameter file: {par_save_path}")
+                    except Exception as e:
+                        log(f"Error saving .par file: {e}")
+
+        # Open dialog to confirm and set options
+        StackFitDialog(self.master, stack, ref_spectra, lambda swap: self._do_stack_fit_external(stack, ref_spectra, swap))
+
+    def _open_curve_fit(self):
+        """Opens the 1D Curve Fit (Linear Regression) interface."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        spc = AXIS_STATE['Data'][cur_buf]
+        
+        if not spc or spc.get('t') != '1d':
+            messagebox.showwarning("Curve Fit", "Current buffer must contain a 1D spectrum.")
+            return
+            
+        # Calling the refactored ax_regress_spectra
+        # It handles its own sub-dialogs for file loading if needed (IDL compatible)
+        # It returns a list of buffers used (original, components, constant, residuals, fit)
+        result_bufs = ax_regress_spectra(spc=spc, axis=True)
+        
+        if result_bufs:
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            
+            # User wants to "plot all the results in the buffer 0"
+            # We'll use our overplot logic to show them all together.
+            # result_bufs includes the start buffer (now the FIT), components, constant, and residuals.
+            # We also add Buffer 0 (the ORIGINAL we just saved).
+            overlay_list = [0] + result_bufs
+            
+            # Switch to Buffer 0
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels() # Update selection
+            
+            # Generate the overlay plot
+            self._plot_overlaid(overlay_list)
+            
+            messagebox.showinfo("Fit Complete", f"Curve fit completed.\nResults stored in buffers (Residual in the last buffer).\nOriginal saved in Buffer 0.")
+
+    def _do_stack_fit_external(self, stack, ref_spectra, swap_nx_ny=False):
+        stack_d = stack['d'] # (nx, ny, nz)
+        stack_z = stack['z']
+        nx, ny, nz = stack_d.shape
+        
+        # Apply Swap if requested
+        if swap_nx_ny:
+            log(f"Swapping dimensions for fit: {nx}x{ny} -> {ny}x{nx}")
+            flat = stack_d.flatten(order='F')
+            stack_d = flat.reshape((ny, nx, nz), order='F')
+            nx, ny = ny, nx
+        
+        n_refs = len(ref_spectra)
+        A = np.zeros((nz, n_refs))
+        ref_names = []
+        
+        log(f"DEBUG: Stack Z range: {min(stack_z):.2f} to {max(stack_z):.2f}")
+        
+        # --- Auto-Align Logic ---
+        ref_mins = [min(s['x']) for s in ref_spectra]
+        ref_maxs = [max(s['x']) for s in ref_spectra]
+        avg_ref_min = np.mean(ref_mins)
+        avg_ref_max = np.mean(ref_maxs)
+        
+        if max(stack_z) < 100 and avg_ref_min > 100:
+            log(f"Warning: Stack Z appears to be indices (0-{max(stack_z)}), but refs are Energy ({avg_ref_min:.1f}-{avg_ref_max:.1f}).")
+            if messagebox.askyesno("Auto-Align", f"Stack energy axis seems missing.\nAuto-align to reference range ({avg_ref_min:.1f} - {avg_ref_max:.1f} eV)?"):
+                stack_z = np.linspace(avg_ref_min, avg_ref_max, nz)
+                # Update global stack object so extraction works later
+                stack['z'] = stack_z
+                stack['zl'] = "Energy (eV)"
+                log(f"Auto-aligned Stack Z to: {min(stack_z):.2f} - {max(stack_z):.2f}")
+        
+        for i, spec in enumerate(ref_spectra):
+            ref_x = spec['x']
+            ref_y = spec['d']
+            # Use the label we set in _open_stack_fit (filename)
+            ref_names.append(spec.get('dl', f'Ref {i+1}'))
+            
+            if min(ref_x) > min(stack_z) or max(ref_x) < max(stack_z):
+                log(f"Warning: Ref {i+1} range does not cover stack range.")
+            
+            A[:, i] = np.interp(stack_z, ref_x, ref_y)
+            log(f"DEBUG: A[:, {i}] mean={np.mean(A[:, i]):.4f}, std={np.std(A[:, i]):.4f}")
+            
+        # Revert to Reshape (F-order) as requested
+        log("Preparing data for fit (Reshape F-order)...")
+        S_flat = stack_d.reshape((nx*ny, nz), order='F')
+        
+        log("Starting Stack Fit... (this may take a moment)")
+        
+        try:
+            c, residuals, rank, s = np.linalg.lstsq(A, S_flat.T, rcond=None)
+            
+            log(f"DEBUG: Coeffs shape: {c.shape}")
+            
+            # Reshape maps back to (n_refs, nx, ny) using F order
+            maps = c.reshape((n_refs, nx, ny), order='F')
+            
+            # Calculate Residual Map
+            recon = np.dot(A, c)
+            diff = S_flat.T - recon
+            rms = np.sqrt(np.mean(diff**2, axis=0))
+            rms_map = rms.reshape((nx, ny), order='F')
+            
+            if swap_nx_ny:
+                pass
+            
+            cur_buf = AXIS_STATE['CurBuf']
+            if cur_buf == 0: cur_buf = 1
+            
+            # Determine base path for saving
+            stack_path = stack.get('path')
+            if stack_path:
+                save_dir = os.path.dirname(stack_path)
+                default_root = os.path.splitext(os.path.basename(stack_path))[0]
+            else:
+                save_dir = AXIS_STATE.get('sdf_path', '.')
+                default_root = os.path.splitext(stack.get('dl', 'stack'))[0]
+            
+            # Ask user for root filename
+            root_name = simpledialog.askstring("Save Fit Results", "Enter root filename for output maps:", initialvalue=default_root)
+            if not root_name: root_name = default_root # Fallback if cancelled/empty
+            
+            # 1. Load Reference Spectra
+            for i, spec in enumerate(ref_spectra):
+                next_buf = cur_buf + i
+                if next_buf > 9: next_buf = 1 + (next_buf % 9)
+                
+                # Ensure we store a copy so we don't modify original if it was from another buffer
+                s = copy.deepcopy(spec)
+                # Update DL to match ref_names for consistency
+                s['dl'] = ref_names[i]
+                AXIS_STATE['Data'][next_buf] = s
+                AXIS_STATE['Label'][next_buf] = f" {next_buf}  {s.get('dl', f'Ref {i+1}')}"
+                log(f"Loaded Ref {i+1} into Buffer {next_buf}")
+                
+            # Update cur_buf pointer
+            cur_buf += n_refs
+            
+            # 2. Load Component Maps
+            for i in range(n_refs):
+                next_buf = cur_buf + i
+                if next_buf > 9: next_buf = 1 + (next_buf % 9)
+                
+                # Extract spectrum name prefix (before first dash)
+                spec_name_full = ref_names[i]
+                if '-' in spec_name_full:
+                    spec_prefix = spec_name_full.split('-')[0]
+                else:
+                    spec_prefix = spec_name_full # Fallback if no dash
+                
+                s = {
+                    't': '2d',
+                    'd': maps[i, :, :],
+                    'x': stack['x'] if not swap_nx_ny else np.arange(nx),
+                    'y': stack['y'] if not swap_nx_ny else np.arange(ny),
+                    'xl': stack['xl'] if not swap_nx_ny else "X (swapped)",
+                    'yl': stack['yl'] if not swap_nx_ny else "Y (swapped)",
+                    'dl': f"{spec_prefix} Map"
+                }
+                
+                AXIS_STATE['Data'][next_buf] = s
+                AXIS_STATE['Label'][next_buf] = f" {next_buf}  {s['dl']}"
+                log(f"Loaded {s['dl']} into Buffer {next_buf}")
+                
+                # Auto-Save
+                try:
+                    # Clean filename
+                    spec_prefix_clean = "".join(c for c in spec_prefix if c.isalnum() or c in ('-', '_'))
+                    filename = f"{root_name}_{spec_prefix_clean}.axb"
+                    filepath = os.path.join(save_dir, filename)
+                    
+                    axb_save(s, filepath)
+                    log(f"Auto-saved map to: {filename}")
+                except Exception as e:
+                    log(f"Error auto-saving map {i+1}: {e}")
+            
+            # Update cur_buf pointer
+            cur_buf += n_refs
+            
+            # 3. Load Residual Map
+            res_buf = cur_buf
+            if res_buf > 9: res_buf = 1 + (res_buf % 9)
+            
+            s_res = {
+                't': '2d',
+                'd': rms_map,
+                'x': stack['x'] if not swap_nx_ny else np.arange(nx),
+                'y': stack['y'] if not swap_nx_ny else np.arange(ny),
+                'xl': stack['xl'] if not swap_nx_ny else "X (swapped)",
+                'yl': stack['yl'] if not swap_nx_ny else "Y (swapped)",
+                'dl': "Fit Residuals (RMS)"
+            }
+            AXIS_STATE['Data'][res_buf] = s_res
+            AXIS_STATE['Label'][res_buf] = f" {res_buf}  {s_res['dl']}"
+            log(f"Loaded Residuals into Buffer {res_buf}")
+            
+            # Auto-Save Residual
+            try:
+                filename = f"{root_name}_Residual.axb"
+                filepath = os.path.join(save_dir, filename)
+                axb_save(s_res, filepath)
+                log(f"Auto-saved residual to: {filename}")
+            except Exception as e:
+                log(f"Error auto-saving residual: {e}")
+            
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            
+            # Set current buffer to the first map
+            start_buf = AXIS_STATE['CurBuf']
+            if start_buf == 0: start_buf = 1
+            
+            target_buf = start_buf + n_refs
+            if target_buf > 9: target_buf = 1 + (target_buf % 9)
+            
+            AXIS_STATE['CurBuf'] = target_buf
+            self._update_working_buffer(target_buf)
+            PlotBuf(target_buf)
+            
+            messagebox.showinfo("Fit Complete", "Stack fit completed.\nSpectra, Maps, and Residuals loaded and saved.")
+            
+        except Exception as e:
+            log(f"Fit failed: {e}")
+            messagebox.showerror("Error", f"Fit failed: {e}")
+
+    def _save_data_png(self):
+        """Saves current buffer as PNG."""
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if data and data.get('t') == '2d':
+            if img_save(data, format='PNG'):
+                log(f"Saved Buffer {cur_buf} as PNG")
+        else:
+            messagebox.showwarning("Save PNG", "Current buffer must contain a 2D image.")
+
+    def _save_data_tif(self):
+        """Saves current buffer as TIFF."""
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if data and data.get('t') == '2d':
+            if img_save(data, format='TIFF'):
+                log(f"Saved Buffer {cur_buf} as TIFF")
+        else:
+            messagebox.showwarning("Save TIFF", "Current buffer must contain a 2D image.")
+
+    def _save_data_jpg(self):
+        """Saves current buffer as JPEG."""
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if data and data.get('t') == '2d':
+            if img_save(data, format='JPEG'):
+                log(f"Saved Buffer {cur_buf} as JPEG")
+        else:
+            messagebox.showwarning("Save JPEG", "Current buffer must contain a 2D image.")
+
+    def _fix_distortion(self):
+        """Transposes the current buffer's image data."""
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Fix Distortion", "Current buffer must contain a 2D image.")
+            return
+            
+        # Transpose data
+        data['d'] = data['d'].T
+        
+        # Swap axes
+        data['x'], data['y'] = data['y'], data['x']
+        data['xl'], data['yl'] = data['yl'], data['xl']
+        
+        data['dl'] += " (Transposed)"
+        
+        AXIS_STATE['Label'][cur_buf] = f" {cur_buf}  {data['dl']}"
+        self._update_buffer_labels()
+        PlotBuf(cur_buf)
+        log(f"Transposed Buffer {cur_buf}")
+
+    def _set_physical_dims(self):
+        """Sets the physical dimensions (X/Y range) for the current stack."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Set Dims", "No stack loaded.")
+            return
+            
+        x_range_str = simpledialog.askstring("Set Dimensions", "Enter X Range (um):")
+        if not x_range_str: return
+        y_range_str = simpledialog.askstring("Set Dimensions", "Enter Y Range (um):")
+        if not y_range_str: return
+        
+        try:
+            x_range = float(x_range_str)
+            y_range = float(y_range_str)
+            
+            nx, ny, nz = stack['d'].shape
+            stack['x'] = np.linspace(0, x_range, nx)
+            stack['y'] = np.linspace(0, y_range, ny)
+            stack['xl'] = "X (um)"
+            stack['yl'] = "Y (um)"
+            
+            log(f"Set physical dimensions: {x_range} x {y_range} um")
+            
+            # Re-plot
+            cur_buf = AXIS_STATE['CurBuf']
+            PlotBuf(cur_buf)
+            
+        except ValueError:
+            messagebox.showerror("Error", "Invalid number.")
+
+    def _set_aspect_ratio(self):
+        """Sets the display aspect ratio."""
+        current = AXIS_STATE.get('AspectRatio', 'auto')
+        new_val = simpledialog.askstring("Set Aspect Ratio", f"Enter aspect ratio (float) or 'auto' or 'equal':\nCurrent: {current}")
+        if not new_val: return
+        
+        if new_val.lower() in ['auto', 'equal']:
+            AXIS_STATE['AspectRatio'] = new_val.lower()
+        else:
+            try:
+                AXIS_STATE['AspectRatio'] = float(new_val)
+            except ValueError:
+                messagebox.showerror("Error", "Invalid input.")
+                return
+        
+        PlotBuf(AXIS_STATE['CurBuf'])
+        log(f"Aspect Ratio set to: {AXIS_STATE['AspectRatio']}")
+
+    def _save_data_spc(self):
+        """Saves the current buffer as a spectrum file."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Save Spectrum", "Current buffer must contain a 1D spectrum.")
+            return
+            
+        # Ask for filename first
+        filename = filedialog.asksaveasfilename(
+            title="Save Spectrum",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
+        )
+        if not filename: return
+
+        # Ask for metadata/header
+        # Use existing header or label as default
+        default_header = data.get('header', data.get('dl', 'Spectrum'))
+        header_text = simpledialog.askstring("Spectrum Metadata", "Enter header text:", initialvalue=default_header)
+        if header_text is None: return # Cancelled
+        
+        saved_file = spc_save(data, filename=filename, header_text=header_text)
+        if saved_file:
+            log(f"Saved Buffer {cur_buf} to SPC: {saved_file}")
+
+    def _view_metadata(self):
+        """Displays metadata for the current buffer."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        
+        if not data:
+            messagebox.showinfo("Metadata", "Buffer is empty.")
+            return
+            
+        info = f"Buffer: {cur_buf}\nLabel: {data.get('dl', '')}\nType: {data.get('t', 'Unknown')}\n"
+        
+        if 'header' in data:
+            info += f"\nHeader:\n{data['header']}\n"
+            
+        if 'path' in data:
+            info += f"\nSource File:\n{data['path']}\n"
+            
+        if data.get('t') == '3d':
+            nx, ny, nz = data['d'].shape
+            info += f"\nDimensions: {nx}x{ny}x{nz}\n"
+            info += f"X: {data.get('xl', '')}\n"
+            info += f"Y: {data.get('yl', '')}\n"
+            info += f"Z: {data.get('zl', '')}\n"
+            
+        messagebox.showinfo("Metadata", info)
+
+    def _convert_image_od(self):
+        """Converts the current 2D image to Optical Density."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Convert to OD", "Current buffer must contain a 2D image.")
+            return
+            
+        d = data['d']
+        
+        # Find max value as default I0
+        i0_default = np.nanmax(d)
+        
+        i0_str = simpledialog.askstring("Convert to OD", f"Enter I0 value (Max={i0_default:.2f}):", initialvalue=str(i0_default))
+        if not i0_str: return
+        
+        try:
+            i0 = float(i0_str)
+            if i0 <= 0:
+                messagebox.showerror("Error", "I0 must be positive.")
+                return
+                
+            # Calculate OD = -ln(I / I0)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                ratio = d / i0
+                od = -np.log(ratio)
+            
+            od = np.nan_to_num(od, nan=0.0, posinf=0.0, neginf=0.0)
+            
+            # Create new data structure
+            new_data = copy.deepcopy(data)
+            new_data['d'] = od
+            new_data['dl'] += " (OD)"
+            if 'source_buf' in new_data: del new_data['source_buf']
+            
+            # Store in Buffer 0
+            AXIS_STATE['Data'][0] = new_data
+            AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(0)
+            self._update_zoom_fields()
+            log(f"Converted Buffer {cur_buf} to OD (I0={i0:.2f}) -> Buffer 0")
+            
+        except ValueError:
+            messagebox.showerror("Error", "Invalid number.")
+
+    def _open_mask_threshold(self):
+        """Opens the Threshold Mask dialog."""
+        cur_buf = AXIS_STATE['CurBuf']
+        cur_data = AXIS_STATE['Data'][cur_buf]
+        if not cur_data or cur_data.get('t') != '2d':
+            messagebox.showwarning("Generate Mask", "Current buffer must contain a 2D image.")
+            return
+        
+        filename = cur_data.get('dl', 'mask')
+        GenerateMaskDialog(self.master, cur_data, filename, self._save_roi_file, self._save_mask_image, self._send_mask_to_buffer)
+
+    def _open_mask_minimum(self):
+        """Opens the Minimum Mask dialog."""
+        cur_buf = AXIS_STATE['CurBuf']
+        cur_data = AXIS_STATE['Data'][cur_buf]
+        if not cur_data or cur_data.get('t') != '2d':
+            messagebox.showwarning("Generate Mask", "Current buffer must contain a 2D image.")
+            return
+            
+        min_val = simpledialog.askfloat("Minimum Mask", "Enter Minimum Value:", initialvalue=0.5)
+        if min_val is None: return
+        
+        d = cur_data['d']
+        mask = d >= min_val
+        
+        # Ask what to do
+        action = messagebox.askyesnocancel("Mask Action", "Mask generated.\nYes: Send to Buffer\nNo: Save to File\nCancel: Abort")
+        if action is None: return
+        
+        # Create full structure for mask
+        s = copy.deepcopy(cur_data)
+        s['d'] = mask.astype(np.float32)
+        s['dl'] = "Mask"
+        if 'source_buf' in s: del s['source_buf']
+        
+        if action: # Send to Buffer
+            buf_num = simpledialog.askinteger("Send to Buffer", "Enter buffer number (1-9):", minvalue=1, maxvalue=9)
+            if buf_num:
+                self._send_mask_to_buffer(buf_num, s)
+        else: # Save to File
+            filename = filedialog.asksaveasfilename(
+                title="Save Mask Image",
+                defaultextension=".axb",
+                filetypes=[("AXIS Binary", "*.axb"), ("All files", "*.*")]
+            )
+            if filename:
+                self._save_mask_image(filename, s)
+
+    def _save_roi_file(self, filename, min_val, max_val):
+        try:
+            with open(filename, 'w') as f:
+                f.write(f"ROI Threshold\n")
+                f.write(f"Min: {min_val}\n")
+                f.write(f"Max: {max_val}\n")
+            log(f"Saved ROI to {filename}")
+        except Exception as e:
+            log(f"Error saving ROI: {e}")
+
+    def _save_mask_image(self, filename, s):
+        try:
+            # Save as AXB (0/1 image)
+            # s is the full structure with mask data
+            axb_save(s, filename)
+            log(f"Saved Mask Image to {filename}")
+        except Exception as e:
+            log(f"Error saving Mask: {e}")
+
+    def _send_mask_to_buffer(self, buf_num, s):
+        try:
+            # s is the full structure with mask data
+            AXIS_STATE['Data'][buf_num] = s
+            AXIS_STATE['Label'][buf_num] = f" {buf_num}  Mask"
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(buf_num)
+            log(f"Sent Mask to Buffer {buf_num}")
+        except Exception as e:
+            log(f"Error sending mask to buffer: {e}")
+
+    def _open_stack_align(self):
+        """Opens the Stack Alignment dialog."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Align Stack", "No stack loaded.")
+            return
+            
+        from zstack_align import ZStackAlignGUI
+
+        def on_apply(aligned_data, xs, ys):
+            # Update stack in place in aXis2000
+            new_stack = copy.deepcopy(stack)
+            new_stack['d'] = aligned_data
+            new_stack['dl'] += " (Aligned)"
+            
+            nx, ny, nz = aligned_data.shape
+            if 'x' in new_stack: new_stack['x'] = new_stack['x'][:nx]
+            if 'y' in new_stack: new_stack['y'] = new_stack['y'][:ny]
+                
+            AXIS_STATE['Stack'] = new_stack
+            
+            # Update currently displayed buffer if it shows a slice
+            cur_buf = AXIS_STATE['CurBuf']
+            if cur_buf == 0: cur_buf = 1
+            
+            # Show avg map for it
+            avg_map = np.mean(aligned_data, axis=2)
+            display_data = {'t': '2d', 'd': avg_map, 'x': new_stack['x'], 'y': new_stack['y'], 'xl': new_stack.get('xl', ''), 'yl': new_stack.get('yl', ''), 'dl': f"{new_stack['dl']} (Avg)"}
+            AXIS_STATE['Data'][cur_buf] = display_data
+            AXIS_STATE['Label'][cur_buf] = f" {cur_buf}  {display_data['dl']}"
+            PlotBuf(cur_buf)
+            
+            log(f"Stack Alignment Applied. New size: {nx}x{ny}x{nz}")
+            
+            if messagebox.askyesno("Save Stack", "Save aligned stack?"):
+                from ncb_save import ncb_save
+                default_name = "stack_aligned.ncb"
+                save_path = filedialog.asksaveasfilename(
+                    title="Save Aligned Stack",
+                    initialfile=default_name,
+                    initialdir=stack.get('image_dir'),
+                    defaultextension=".ncb",
+                    filetypes=[("NCB Stack", "*.ncb"), ("All files", "*.*")]
+                )
+                if save_path:
+                    ncb_save(new_stack, save_path)
+            
+        align_window = tk.Toplevel(self.master)
+        # Try to find energies in stack
+        stack_energies = stack.get('e') if 'e' in stack else stack.get('z')
+        app = ZStackAlignGUI(align_window, stack['d'], apply_callback=on_apply, filename=stack.get('dl', 'Stack'), energies=stack_energies)
+        align_window.transient()
+
+    def _do_stack_align(self, stack, mode, crop):
+        pass
+
+    # --- Linear Background Subtraction ---
+    def _linear_background_start(self):
+        ax = AXIS_STATE.get('ax_main')
+        if not ax: return
+        
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Linear BG", "Current buffer must contain a 1D spectrum.")
+            return
+            
+        messagebox.showinfo("Linear Background", "Click START point and then END point on the spectrum.")
+        
+        AXIS_STATE['bg_mode'] = True
+        AXIS_STATE['bg_points'] = []
+        
+        # Connect click event is handled in _on_plot_click
+
+    def _calc_linear_bg(self):
+        points = AXIS_STATE.get('bg_points', [])
+        if len(points) != 2: return
+        
+        x1, y1 = points[0]
+        x2, y2 = points[1]
+        
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        x = data['x']
+        y = data['d']
+        
+        # Calculate line: y = mx + c
+        if x2 == x1: return # Vertical line
+        m = (y2 - y1) / (x2 - x1)
+        c = y1 - m * x1
+        
+        y_line = m * x + c
+        y_new = y - y_line
+        
+        # Create new buffer
+        new_data = copy.deepcopy(data)
+        new_data['d'] = y_new
+        new_data['dl'] += " (LinBG Sub)"
+        
+        next_buf = cur_buf + 1
+        if next_buf > 9: next_buf = 1
+        
+        AXIS_STATE['Data'][next_buf] = new_data
+        AXIS_STATE['Label'][next_buf] = f" {next_buf}  {new_data['dl']}"
+        AXIS_STATE['CurBuf'] = next_buf
+        
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(next_buf)
+        
+        # Plot line on original buffer for feedback?
+        # We can't easily draw on previous plot without replotting.
+        # Let's just show result.
+        
+        AXIS_STATE['bg_mode'] = False
+        AXIS_STATE['bg_points'] = []
+        log(f"Subtracted Linear Background from Buffer {cur_buf} -> Buffer {next_buf}")
+
+    def _open_zoom_dialog(self):
+        cur_buf = AXIS_STATE['CurBuf']
+        cur_data = AXIS_STATE['Data'][cur_buf]
+        ZoomDialog(self.master, cur_data, self._apply_zoom)
+
+    def _apply_zoom(self, xmin, xmax, ymin, ymax):
+        AXIS_STATE['Xrng'] = [xmin, xmax]
+        AXIS_STATE['Yrng'] = [ymin, ymax]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+        log(f"Zoom applied: X[{xmin:.2f}, {xmax:.2f}], Y[{ymin:.2f}, {ymax:.2f}]")
+
+    def _apply_gui_zoom(self):
+        try:
+            xmin = float(AXIS_STATE['ent_xmin'].get())
+            xmax = float(AXIS_STATE['ent_xmax'].get())
+            ymin = float(AXIS_STATE['ent_ymin'].get())
+            ymax = float(AXIS_STATE['ent_ymax'].get())
+            if xmin >= xmax or ymin >= ymax:
+                messagebox.showerror("Error", "Min must be less than Max.")
+                return
+            self._apply_zoom(xmin, xmax, ymin, ymax)
+        except ValueError:
+            messagebox.showerror("Error", "Invalid numerical input.")
+
+    def _apply_color_scale(self):
+        """Applies color scale from GUI fields."""
+        try:
+            # Use AXIS_STATE to access widgets registered in axis_app.py
+            ent_cmin = AXIS_STATE.get('ent_cmin')
+            ent_cmax = AXIS_STATE.get('ent_cmax')
+            
+            if not ent_cmin or not ent_cmax: return
+
+            cmin_str = ent_cmin.get()
+            cmax_str = ent_cmax.get()
+            
+            if cmin_str and cmax_str:
+                cmin = float(cmin_str)
+                cmax = float(cmax_str)
+                if cmin >= cmax:
+                    messagebox.showerror("Error", "Min must be less than Max.")
+                    return
+                
+                # Store in buffer data
+                cur_buf = AXIS_STATE['CurBuf']
+                data = AXIS_STATE['Data'][cur_buf]
+                if data:
+                    data['cmin'] = cmin
+                    data['cmax'] = cmax
+                
+                PlotBuf(cur_buf)
+                log(f"Color scale applied: {cmin:.2e} - {cmax:.2e}")
+            else:
+                # Reset to auto
+                cur_buf = AXIS_STATE['CurBuf']
+                data = AXIS_STATE['Data'][cur_buf]
+                if data:
+                    if 'cmin' in data: del data['cmin']
+                    if 'cmax' in data: del data['cmax']
+                
+                PlotBuf(cur_buf)
+                self._update_zoom_fields() # Will update color fields too
+                log(f"Color scale reset to auto for Buffer {cur_buf}.")
+                
+        except ValueError:
+            messagebox.showerror("Error", "Invalid numerical input.")
+
+    def _update_zoom_fields(self):
+        """Updates zoom and color fields."""
+        ax = AXIS_STATE.get('ax_main')
+        if not ax: return
+        
+        # Zoom
+        xlim = ax.get_xlim()
+        ylim = ax.get_ylim()
+        if AXIS_STATE.get('ent_xmin'):
+            AXIS_STATE['ent_xmin'].delete(0, tk.END); AXIS_STATE['ent_xmin'].insert(0, f"{xlim[0]:.2f}")
+            AXIS_STATE['ent_xmax'].delete(0, tk.END); AXIS_STATE['ent_xmax'].insert(0, f"{xlim[1]:.2f}")
+            AXIS_STATE['ent_ymin'].delete(0, tk.END); AXIS_STATE['ent_ymin'].insert(0, f"{ylim[0]:.2f}")
+            AXIS_STATE['ent_ymax'].delete(0, tk.END); AXIS_STATE['ent_ymax'].insert(0, f"{ylim[1]:.2f}")
+            
+        # Color Scale
+        cmin = AXIS_STATE.get('CMin_Actual')
+        cmax = AXIS_STATE.get('CMax_Actual')
+        
+        ent_cmin = AXIS_STATE.get('ent_cmin')
+        ent_cmax = AXIS_STATE.get('ent_cmax')
+        
+        if ent_cmin and ent_cmax and cmin is not None:
+            # Only update if user hasn't typed something (check focus? No, simpler to just update)
+            # Or only update if CMin/CMax in state is None (auto mode)
+            if AXIS_STATE.get('CMin') is None:
+                ent_cmin.delete(0, tk.END)
+                fmt = "{:.2e}" if (abs(cmin) >= 1000 or (abs(cmin) < 0.001 and cmin != 0)) else "{:.4f}"
+                ent_cmin.insert(0, fmt.format(cmin))
+            
+            if AXIS_STATE.get('CMax') is None:
+                ent_cmax.delete(0, tk.END)
+                fmt = "{:.2e}" if (abs(cmax) >= 1000 or (abs(cmax) < 0.001 and cmax != 0)) else "{:.4f}"
+                ent_cmax.insert(0, fmt.format(cmax))
+
+    def _open_clip_numerical(self):
+        cur_buf = AXIS_STATE['CurBuf']
+        cur_data = AXIS_STATE['Data'][cur_buf]
+        if not cur_data or cur_data.get('t') != '2d':
+            messagebox.showwarning("Clip", "Current buffer must contain a 2D image.")
+            return
+        ClipNumericalDialog(self.master, self._do_clip)
+
+    def _open_clip_histogram(self):
+        cur_buf = AXIS_STATE['CurBuf']
+        cur_data = AXIS_STATE['Data'][cur_buf]
+        if not cur_data or cur_data.get('t') != '2d':
+            messagebox.showwarning("Clip", "Current buffer must contain a 2D image.")
+            return
+        ClipHistogramDialog(self.master, cur_data['d'], self._do_clip)
+
+    def _do_clip(self, min_val, max_val):
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        
+        # Create copy for Buffer 0
+        new_data = copy.deepcopy(data)
+        d = new_data['d']
+        
+        # Clip: Set values outside range to NaN (transparent)
+        mask = (d < min_val) | (d > max_val)
+        d[mask] = np.nan
+        
+        new_data['dl'] += f" (Clipped {min_val:.2f}-{max_val:.2f})"
+        if 'source_buf' in new_data: del new_data['source_buf']
+        
+        AXIS_STATE['Data'][0] = new_data
+        AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+        AXIS_STATE['CurBuf'] = 0
+        
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(0)
+        self._update_zoom_fields()
+        log(f"Clipped Buffer {cur_buf} to range [{min_val:.2f}, {max_val:.2f}]")
+
+    def _on_mouse_move(self, event):
+        if event.inaxes != AXIS_STATE.get('ax_main'):
+            self.dialog.cursor_x.config(text=" "); self.dialog.cursor_y.config(text=" "); self.dialog.cursor_z.config(text=" "); return
+        x, y = event.xdata, event.ydata
+        self.dialog.cursor_x.config(text=f"{x:.4f}"); self.dialog.cursor_y.config(text=f"{y:.4f}")
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if data:
+            if data.get('t') == '2d':
+                x_axis = data.get('x'); y_axis = data.get('y'); img_data = data.get('d')
+                if x_axis is not None and y_axis is not None and img_data is not None:
+                    ix = (np.abs(x_axis - x)).argmin(); iy = (np.abs(y_axis - y)).argmin()
+                    if 0 <= ix < img_data.shape[0] and 0 <= iy < img_data.shape[1]:
+                        z_val = img_data[ix, iy]; self.dialog.cursor_z.config(text=f"{z_val:.4f}")
+            elif data.get('t') == '1d':
+                x_axis = data.get('x'); y_data = data.get('d')
+                if x_axis is not None and y_data is not None:
+                    ix = (np.abs(x_axis - x)).argmin()
+                    if 0 <= ix < len(y_data):
+                        y_val = y_data[ix]; self.dialog.cursor_z.config(text=f"{y_val:.4f}")
+        ref_pos = AXIS_STATE.get('cursor_ref_pos')
+        if ref_pos:
+            rx, ry, rz = ref_pos; dx = x - rx; dy = y - ry
+            cz = 0.0; z_text = self.dialog.cursor_z.cget("text")
+            if z_text.strip(): 
+                try: cz = float(z_text)
+                except: pass
+            dz = cz - rz
+            self.dialog.diff_x.config(text=f"{dx:.4f}"); self.dialog.diff_y.config(text=f"{dy:.4f}"); self.dialog.diff_z.config(text=f"{dz:.4f}")
+
+    def _on_plot_click(self, event):
+        if event.inaxes != AXIS_STATE.get('ax_main'): return
+        if AXIS_STATE.get('zoom_mode_active'): return
+        if AXIS_STATE.get('rectangle_selector') and AXIS_STATE['rectangle_selector'].active: return
+        if AXIS_STATE.get('stats_selector') and AXIS_STATE['stats_selector'].active: return # Don't handle click if stats selector active
+        
+        # Linear Background Mode
+        if AXIS_STATE.get('bg_mode'):
+            AXIS_STATE['bg_points'].append((event.xdata, event.ydata))
+            
+            # Draw marker
+            ax = AXIS_STATE.get('ax_main')
+            ax.plot(event.xdata, event.ydata, 'rx')
+            AXIS_STATE['canvas_main'].draw()
+            
+            if len(AXIS_STATE['bg_points']) == 2:
+                # Draw line
+                p1 = AXIS_STATE['bg_points'][0]
+                p2 = AXIS_STATE['bg_points'][1]
+                ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'r--')
+                AXIS_STATE['canvas_main'].draw()
+                
+                # Perform subtraction
+                self._calc_linear_bg()
+            return
+
+        cal_dialog = AXIS_STATE.get('calibration_dialog')
+        if cal_dialog and cal_dialog.winfo_exists(): cal_dialog.receive_click(event.xdata, event.ydata); return
+        if AXIS_STATE.get('setting_scalebar_pos'):
+            AXIS_STATE['scalebar_pos'] = (event.xdata, event.ydata); AXIS_STATE['setting_scalebar_pos'] = False; PlotBuf(AXIS_STATE['CurBuf']); return
+        op_mode = AXIS_STATE.get('overplot_mode')
+        if op_mode:
+            buffers = AXIS_STATE['overplot_buffers']; idx = AXIS_STATE['overplot_current_idx']
+            if idx >= len(buffers): AXIS_STATE['overplot_mode'] = None; return
+            current_buf = buffers[idx]; clicks = AXIS_STATE['overplot_clicks']; clicks.append(event.ydata)
+            if op_mode == 'shift':
+                offset = clicks[0]; self._plot_overlaid(None, offset=offset, scale_factor=None, single_buffer=current_buf)
+                AXIS_STATE['overplot_clicks'] = []; AXIS_STATE['overplot_current_idx'] += 1
+                if AXIS_STATE['overplot_current_idx'] < len(buffers): messagebox.showinfo("Next", "Click MINIMUM.")
+                else: AXIS_STATE['overplot_mode'] = None; messagebox.showinfo("Done", "Complete.")
+            elif op_mode == 'scale_shift':
+                if len(clicks) == 2:
+                    y1, y2 = clicks; y_min = min(y1, y2); y_max = max(y1, y2); scale_range = y_max - y_min
+                    self._plot_overlaid(None, offset=y_min, scale_factor=scale_range, single_buffer=current_buf)
+                    AXIS_STATE['overplot_clicks'] = []; AXIS_STATE['overplot_current_idx'] += 1
+                    if AXIS_STATE['overplot_current_idx'] < len(buffers): messagebox.showinfo("Next", "Click MIN/MAX.")
+                    else: AXIS_STATE['overplot_mode'] = None; messagebox.showinfo("Done", "Complete.")
+            return
+        stack = AXIS_STATE.get('Stack')
+        if stack:
+            x_phys, y_phys = event.xdata, event.ydata
+            x_axis = stack['x']; y_axis = stack['y']
+            x_idx = (np.abs(x_axis - x_phys)).argmin(); y_idx = (np.abs(y_axis - y_phys)).argmin()
+            nx, ny, nz = stack['d'].shape
+            if 0 <= x_idx < nx and 0 <= y_idx < ny:
+                log(f"Extracting spectrum at ({x_idx}, {y_idx})")
+                spectrum = stack['d'][x_idx, y_idx, :]; z_axis = stack['z']
+                spec_struct = {'t': '1d', 'x': z_axis, 'd': spectrum, 'xl': stack.get('zl', 'Energy'), 'yl': 'Intensity', 'dl': f"Spec ({x_idx},{y_idx})"}
+                next_buf = AXIS_STATE['CurBuf'] + 1; 
+                if next_buf > 9: next_buf = 1
+                AXIS_STATE['Data'][next_buf] = spec_struct; AXIS_STATE['Label'][next_buf] = f" {next_buf}  {spec_struct['dl']}"
+                self._update_buffer_labels(); self._update_thumbnails(); AXIS_STATE['CurBuf'] = next_buf; self._update_working_buffer(next_buf); PlotBuf(next_buf)
+            return
+        z_val = 0.0; z_text = self.dialog.cursor_z.cget("text")
+        if z_text.strip(): 
+            try: z_val = float(z_text)
+            except: pass
+        AXIS_STATE['cursor_ref_pos'] = (event.xdata, event.ydata, z_val)
+        log(f"Reference point set: X={event.xdata:.4f}, Y={event.ydata:.4f}, Z={z_val:.4f}")
+
+    def _on_zoom_select(self, eclick, erelease):
+        x1, y1 = eclick.xdata, eclick.ydata; x2, y2 = erelease.xdata, erelease.ydata
+        AXIS_STATE['Xrng'], AXIS_STATE['Yrng'] = sorted([x1, x2]), sorted([y1, y2])
+        AXIS_STATE['rectangle_selector'].set_active(False); AXIS_STATE['rectangle_selector'] = None
+        AXIS_STATE['zoom_mode_active'] = False # Reset flag
+        AXIS_STATE['canvas_main'].draw_idle(); PlotBuf(AXIS_STATE['CurBuf']); self._update_zoom_fields()
+        log(f"Zoom selected: X[{x1:.2f}, {x2:.2f}], Y[{y1:.2f}, {y2:.2f}]")
+
+    def _zoom_spectra_cursor(self):
+        ax = AXIS_STATE.get('ax_main')
+        if not ax: return
+        if AXIS_STATE.get('rectangle_selector') and AXIS_STATE['rectangle_selector'].active: return
+        messagebox.showinfo("Zoom", "Click and drag on the plot to select the zoom area.")
+        AXIS_STATE['zoom_mode_active'] = True # Set flag
+        rs = RectangleSelector(ax, self._on_zoom_select, useblit=True, button=[1], minspanx=5, minspany=5, spancoords='pixels', interactive=False)
+        AXIS_STATE['rectangle_selector'] = rs
+
+    def _zoom_spectra_normal(self):
+        AXIS_STATE['Xrng'], AXIS_STATE['Yrng'] = [0.0, 0.0], [0.0, 0.0]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+
+    def _zoom_spectra_out_x2(self):
+        xlim, ylim = AXIS_STATE.get('Xrng', [0,0]), AXIS_STATE.get('Yrng', [0,0])
+        if xlim == [0,0]: xlim = AXIS_STATE['ax_main'].get_xlim()
+        if ylim == [0,0]: ylim = AXIS_STATE['ax_main'].get_ylim()
+        x_range = xlim[1] - xlim[0]; y_range = ylim[1] - ylim[0]
+        AXIS_STATE['Xrng'] = [xlim[0] - x_range/2, xlim[1] + x_range/2]
+        AXIS_STATE['Yrng'] = [ylim[0] - y_range/2, ylim[1] + y_range/2]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+
+    def _zoom_spectra_numerical(self):
+        self._open_zoom_dialog()
+        
+    def _zoom_image_numerical(self):
+        self._open_zoom_dialog()
+
+    def _zoom_image_normal(self):
+        """Resets image zoom to full extent."""
+        AXIS_STATE['Xrng'], AXIS_STATE['Yrng'] = [0.0, 0.0], [0.0, 0.0]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+        log("Image zoom reset to full.")
+
+    def _zoom_image_in(self):
+        ax = AXIS_STATE.get('ax_main')
+        if not ax: return
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d': messagebox.showwarning("Zoom", "Image Zoom requires a 2D image."); return
+        xlim = ax.get_xlim(); ylim = ax.get_ylim()
+        x_center = (xlim[0] + xlim[1]) / 2; y_center = (ylim[0] + ylim[1]) / 2
+        x_range = (xlim[1] - xlim[0]) / 2; y_range = (ylim[1] - ylim[0]) / 2
+        AXIS_STATE['Xrng'] = [x_center - x_range/2, x_center + x_range/2]
+        AXIS_STATE['Yrng'] = [y_center - y_range/2, y_center + y_range/2]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+
+    def _zoom_image_out(self):
+        ax = AXIS_STATE.get('ax_main')
+        if not ax: return
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d': messagebox.showwarning("Zoom", "Image Zoom requires a 2D image."); return
+        xlim = ax.get_xlim(); ylim = ax.get_ylim()
+        x_center = (xlim[0] + xlim[1]) / 2; y_center = (ylim[0] + ylim[1]) / 2
+        x_range = (xlim[1] - xlim[0]) * 2; y_range = (ylim[1] - ylim[0]) * 2
+        AXIS_STATE['Xrng'] = [x_center - x_range/2, x_center + x_range/2]
+        AXIS_STATE['Yrng'] = [y_center - y_range/2, y_center + y_range/2]
+        PlotBuf(AXIS_STATE['CurBuf'])
+        self._update_zoom_fields()
+
+    def _display_9_spectra(self):
+        fig = AXIS_STATE.get('fig_main'); canvas = AXIS_STATE.get('canvas_main'); 
+        if not fig: return
+        fig.clear(); axes = fig.subplots(3, 3)
+        for i in range(9):
+            buf_num = i + 1; ax = axes[i // 3, i % 3]; s = AXIS_STATE['Data'][buf_num]
+            if isinstance(s, dict) and s.get('t') == '1d': ax.plot(s.get('x', []), s.get('d', [])); ax.set_title(f"Buf {buf_num}", fontsize=8)
+            else: ax.text(0.5, 0.5, f"Buf {buf_num}\nEmpty", ha='center', va='center')
+            ax.tick_params(axis='both', which='major', labelsize=6)
+        fig.tight_layout(); canvas.draw()
+
+    def _run_9pad_analysis(self):
+        damage_spec, sdev_spec = ax_9pad()
+        if damage_spec:
+            buf_idx = simpledialog.askinteger("Buffer for Damage", "Store Damage spectrum in buffer #", initialvalue=1)
+            if buf_idx: AXIS_STATE['Data'][buf_idx] = damage_spec; AXIS_STATE['Label'][buf_idx] = f" {buf_idx} {damage_spec['dl']}"; self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(buf_idx)
+        if sdev_spec:
+            buf_idx_sdev = simpledialog.askinteger("Buffer for Std Dev", "Store Std Dev spectrum in buffer #", initialvalue=2)
+            if buf_idx_sdev: AXIS_STATE['Data'][buf_idx_sdev] = sdev_spec; AXIS_STATE['Label'][buf_idx_sdev] = f" {buf_idx_sdev} {sdev_spec['dl']}"; self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(buf_idx_sdev)
+
+    def _open_scattering_factors(self):
+        """Opens the Scattering Factors calculation dialog."""
+        ScatteringFactorsDialog(self.master)
+
+    def _create_menus(self):
+        file_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="File", menu=file_menu)
+        
+        # promoted Read menu to top-level
+        read_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Read", menu=read_menu)
+        read_images_menu = tk.Menu(read_menu, tearoff=0); read_menu.add_cascade(label="Images", menu=read_images_menu)
+        read_images_menu.add_command(label="AXIS", command=lambda: self._load_data(axb_load))
+        read_images_menu.add_command(label="Raw Binary", command=lambda: self._load_data(read_raw_image))
+        read_images_graphics_menu = tk.Menu(read_images_menu, tearoff=0); read_images_menu.add_cascade(label="Graphics", menu=read_images_graphics_menu)
+        read_images_graphics_menu.add_command(label="PNG", command=lambda: self._load_data(img_load, values=True))
+        read_images_graphics_menu.add_command(label="TIF", command=lambda: self._load_data(tif_load, values=True))
+        read_images_graphics_menu.add_command(label="JPG", command=lambda: self._load_data(img_load, values=True))
+        read_spectra_menu = tk.Menu(read_menu, tearoff=0); read_menu.add_cascade(label="Spectra", menu=read_spectra_menu)
+        read_spectra_menu.add_command(label="AXIS", command=lambda: self._load_data(spc_load, filter='*.txt'))
+        read_spectra_menu.add_command(label="multi-column", command=lambda: self._load_data(ax_file_load, group_leader=self.master))
+        read_menu.add_command(label="STXM (sdf)", command=lambda: self._load_data(ax_sdf, group_leader=self.master))
+        read_menu.add_command(label="STXM (NeXus)", command=lambda: self._load_data(ax_nexus, group_leader=self.master))
+        read_menu.add_command(label="PEEM Stack (HDF5+TIFFs)", command=lambda: self._load_data(peem_load))
+        
+        # promoted Write menu to top-level
+        write_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Write", menu=write_menu)
+        
+        # Write Images Submenu
+        write_images_menu = tk.Menu(write_menu, tearoff=0); write_menu.add_cascade(label="Images", menu=write_images_menu)
+        write_images_menu.add_command(label="AXIS", command=self._save_data_axb)
+        write_images_graphics_menu = tk.Menu(write_images_menu, tearoff=0); write_images_menu.add_cascade(label="Graphics", menu=write_images_graphics_menu)
+        write_images_graphics_menu.add_command(label="PNG", command=self._save_data_png)
+        write_images_graphics_menu.add_command(label="TIFF", command=self._save_data_tif)
+        write_images_graphics_menu.add_command(label="JPG", command=self._save_data_jpg)
+        
+        # Write Spectra Submenu
+        write_spectra_menu = tk.Menu(write_menu, tearoff=0); write_menu.add_cascade(label="Spectra", menu=write_spectra_menu)
+        write_spectra_menu.add_command(label="AXIS", command=self._save_data_spc)
+        
+        file_menu.add_separator(); file_menu.add_command(label="Exit", command=self.master.quit)
+        
+        spectra_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Spectra", menu=spectra_menu)
+        spectra_ops_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Operations", menu=spectra_ops_menu)
+        spectra_ops_menu.add_command(label="Math", command=self._open_spectra_math)
+        spectra_ops_menu.add_command(label="Linear Background", command=self._linear_background_start) # New menu item
+        spectra_ops_menu.add_command(label="Curve Fit (Linear Regression)", command=self._open_curve_fit)
+        spectra_ops_menu.add_command(label="Modify one point", command=self._modify_one_point_start)
+        spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
+        spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
+        spectra_menu.add_command(label="View Metadata", command=self._view_metadata)
+        
+        stack_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Stacks", menu=stack_menu) # Renamed to Stacks
+        stack_analyze_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Process", menu=stack_analyze_menu)
+        stack_analyze_menu.add_command(label="Process (.ncb)", command=self._load_ncb_stack)
+        stack_analyze_menu.add_command(label="Stack List Input", command=self._load_stack_list)
+        
+        # Maps Submenu
+        stack_maps_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Maps", menu=stack_maps_menu)
+        stack_maps_menu.add_command(label="Linear Combination Fit (Stack Fit)", command=self._open_stack_fit)
+        
+        stack_menu.add_command(label="Fix Distortion (Transpose)", command=self._fix_distortion) # New menu item
+        stack_menu.add_command(label="Set Physical Dims", command=self._set_physical_dims) # New menu item
+        stack_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio) # New menu item
+        stack_menu.add_command(label="Extract Spectrum (Click on Image)", state="disabled")
+        
+        stack_menu.add_command(label="Align", command=self._open_stack_align) # New menu item
+        
+        # New ROI commands moved from Images
+        stack_menu.add_separator()
+        stack_menu.add_command(label="Multi ROI Selection", command=self._open_multi_roi)
+        stack_menu.add_command(label="ROI", command=self._load_roi_map)
+        stack_menu.add_command(label="Change Mesh", command=self._open_stack_mesh)
+        stack_menu.add_command(label="Change Size", command=self._open_stack_size)
+
+        zoom_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Zoom", menu=zoom_menu)
+        
+        # Zoom Spectra Submenu
+        zoom_spectra_menu = tk.Menu(zoom_menu, tearoff=0); zoom_menu.add_cascade(label="Spectra", menu=zoom_spectra_menu)
+        zoom_spectra_menu.add_command(label="Cursor", command=self._zoom_spectra_cursor)
+        zoom_spectra_menu.add_command(label="Normal", command=self._zoom_spectra_normal)
+        zoom_spectra_menu.add_command(label="Out x2", command=self._zoom_spectra_out_x2)
+        zoom_spectra_menu.add_command(label="Numerical", command=self._zoom_spectra_numerical)
+        
+        # Zoom Image Submenu
+        zoom_image_menu = tk.Menu(zoom_menu, tearoff=0); zoom_menu.add_cascade(label="Image", menu=zoom_image_menu)
+        zoom_image_menu.add_command(label="Numerical", command=self._zoom_image_numerical)
+        zoom_image_menu.add_command(label="Normal (Reset)", command=self._zoom_image_normal)
+        zoom_image_menu.add_command(label="Box (Cursor)", command=self._zoom_spectra_cursor)
+        zoom_image_menu.add_command(label="Out x2", command=self._zoom_spectra_out_x2)
+        zoom_image_menu.add_command(label="Zoom In (Center)", command=self._zoom_image_in)
+        zoom_image_menu.add_command(label="Zoom Out (Center)", command=self._zoom_image_out)
+
+        # Images Menu (New)
+        images_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Images", menu=images_menu)
+        images_clip_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Clip", menu=images_clip_menu)
+        images_clip_menu.add_command(label="Numerical", command=self._open_clip_numerical)
+        images_clip_menu.add_command(label="Histogram", command=self._open_clip_histogram)
+        images_avg_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Average Pixels", menu=images_avg_menu)
+        images_avg_menu.add_command(label="Whole Image", command=lambda: self._stats_all(ignore_zeros=False))
+        images_avg_menu.add_command(label="Whole Image (> 0)", command=lambda: self._stats_all(ignore_zeros=True))
+        images_avg_menu.add_command(label="Region (Polygon)", command=lambda: self._stats_roi_start(ignore_zeros=False))
+        images_avg_menu.add_command(label="Region (Polygon, > 0)", command=lambda: self._stats_roi_start(ignore_zeros=True))
+        images_ops_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Operations", menu=images_ops_menu)
+        images_ops_menu.add_command(label="Math", command=self._open_image_math) # This method is in Mixin1, but accessible
+        images_menu.add_command(label="Convert to OD", command=self._convert_image_od) # New menu item
+        
+        # Generate Mask Submenu
+        images_mask_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Generate Mask", menu=images_mask_menu)
+        images_mask_menu.add_command(label="Threshold", command=self._open_mask_threshold)
+        images_mask_menu.add_command(label="Minimum", command=self._open_mask_minimum)
+        
+        # Filter Menu
+        filter_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Filter", menu=filter_menu)
+        smooth_submenu = tk.Menu(filter_menu, tearoff=0); filter_menu.add_cascade(label="Smooth", menu=smooth_submenu)
+        smooth_submenu.add_command(label="Point-binning", command=self._open_smooth_dialog)
+
+        display_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Display", menu=display_menu)
+        display_menu.add_command(label="9-Spectra-Display", command=self._display_9_spectra)
+        display_menu.add_command(label="Scale bar position", command=self._set_scalebar_position)
+        display_menu.add_command(label="Overplot Spectra", command=self._open_overplot_dialog)
+        display_menu.add_command(label="RGB Composite", command=self._open_rgb_dialog)
+        display_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio) # Also in Display
+
+        # utilities menu
+        utilities_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Utilities", menu=utilities_menu)
+        utilities_menu.add_command(label="9_pad analysis", command=self._run_9pad_analysis)
+        utilities_menu.add_command(label="Calculate X-ray parameters (SF)", command=self._open_scattering_factors)
+
+    def _prepare_working_buffer(self, operation_name):
+        """Ensures the operation targets Buffer 0 (Working Buffer) to preserve originals."""
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        if cur_buf == 0:
+            return True # Already in working buffer
+            
+        spc = AXIS_STATE['Data'][cur_buf]
+        if not spc or spc.get('t') != '1d':
+            messagebox.showwarning(operation_name, "Current buffer must contain a 1D spectrum.")
+            return False
+            
+        # Silently copy to Buffer 0 to serve as the scratchpad
+        log(f"{operation_name}: Copying Buffer {cur_buf} to Working Buffer 0.")
+        AXIS_STATE['Data'][0] = copy.deepcopy(spc)
+        AXIS_STATE['Label'][0] = f" 0  {spc.get('dl', 'Data')} (Working Copy)"
+        AXIS_STATE['CurBuf'] = 0
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(0)
+        return True
+
+    def _open_smooth_dialog(self):
+        """Prompts for number of points and performs binning smooth."""
+        from ax_smooth import ax_smooth
+        if not self._prepare_working_buffer("Smooth"):
+            return
+            
+        k = simpledialog.askinteger("Smooth", "Number of points to combine into 1:", initialvalue=3, minvalue=1)
+        if not k: return
+        
+        spc = AXIS_STATE['Data'][0]
+        res = ax_smooth(spc, k)
+        if res:
+            # For Smooth, user might want it in a new buffer, but let's stick to 0 for now as the 'output' too?
+            # Or just store back in 0.
+            AXIS_STATE['Data'][0] = res
+            log(f"Smoothed spectrum stored in Working Buffer 0")
+            PlotBuf(0)
+
+    def _modify_one_point_start(self):
+        """Activates point modification mode (targets Buffer 0)."""
+        if not self._prepare_working_buffer("Modify Point"):
+            return
+
+        AXIS_STATE['mod_point_active'] = True
+        AXIS_STATE['zoom_mode_active'] = False # Disable zoom
+        if AXIS_STATE.get('rectangle_selector'):
+            AXIS_STATE['rectangle_selector'].set_active(False)
+
+        # Connect event
+        canvas = AXIS_STATE.get('canvas_main')
+        if canvas:
+            if hasattr(self, '_mod_point_cid'):
+                canvas.mpl_disconnect(self._mod_point_cid)
+            self._mod_point_cid = canvas.mpl_connect('button_press_event', self._on_mod_point_click)
+
+        messagebox.showinfo("Modify Point", "Point Modification Mode Active (Buffer 0):\n- Left-Click: Add Point\n- Right-Click: Delete Point\n\nOriginal preserved. Click any Main Buffer thumbnail to exit.")
+        log("Modify Point Mode: Ready in Buffer 0.")
+
+    def _modify_point_stop(self):
+        """Deactivates point modification mode."""
+        if AXIS_STATE.get('mod_point_active'):
+            AXIS_STATE['mod_point_active'] = False
+            canvas = AXIS_STATE.get('canvas_main')
+            if canvas and hasattr(self, '_mod_point_cid'):
+                canvas.mpl_disconnect(self._mod_point_cid)
+            log("Modify Point Mode: Deactivated.")
+
+    def _on_mod_point_click(self, event):
+        """Click handler for adding/deleting spectrum points."""
+        if not AXIS_STATE.get('mod_point_active'): return
+        if not event.inaxes: return
+        
+        cur_buf = AXIS_STATE['CurBuf']
+        spc = AXIS_STATE['Data'][cur_buf]
+        if not spc or spc.get('t') != '1d': return # Safety
+        
+        x_data = np.array(spc.get('x', []))
+        y_data = np.array(spc.get('d', []))
+        
+        if event.button == 1: # Left Click: Add Point
+            new_x = event.xdata
+            new_y = event.ydata
+            
+            # Combine and re-sort
+            updated_x = np.append(x_data, new_x)
+            updated_y = np.append(y_data, new_y)
+            
+            sort_idx = np.argsort(updated_x)
+            spc['x'] = updated_x[sort_idx]
+            spc['d'] = updated_y[sort_idx]
+            log(f"Added point at ({new_x:.3f}, {new_y:.3e})")
+            
+        elif event.button == 3: # Right Click: Delete Point
+            if len(x_data) == 0: return
+            
+            # Distance in data units (might need scaling, but Euclidean usually works for nearby points)
+            # Better: Normalize by data range for distance
+            x_range = np.max(x_data) - np.min(x_data) if len(x_data) > 1 else 1.0
+            y_range = np.max(y_data) - np.min(y_data) if len(y_data) > 1 else 1.0
+            
+            dist = np.hypot((x_data - event.xdata)/x_range, (y_data - event.ydata)/y_range)
+            nearest_idx = np.argmin(dist)
+            
+            # Delete point
+            spc['x'] = np.delete(x_data, nearest_idx)
+            spc['d'] = np.delete(y_data, nearest_idx)
+            log(f"Deleted point {nearest_idx} at ({x_data[nearest_idx]:.3f}, {y_data[nearest_idx]:.3e})")
+
+        # Update and Refresh
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(cur_buf)
+
+    def _delete_points_start(self):
+        """Activates multi-point deletion mode (targets Buffer 0)."""
+        if not self._prepare_working_buffer("Delete Points"):
+            return
+
+        AXIS_STATE['delete_points_active'] = True
+        AXIS_STATE['delete_points_x1'] = None
+        AXIS_STATE['zoom_mode_active'] = False
+        if AXIS_STATE.get('rectangle_selector'):
+            AXIS_STATE['rectangle_selector'].set_active(False)
+
+        canvas = AXIS_STATE.get('canvas_main')
+        if canvas:
+            if hasattr(self, '_delete_points_cid'):
+                canvas.mpl_disconnect(self._delete_points_cid)
+            self._delete_points_cid = canvas.mpl_connect('button_press_event', self._on_delete_points_click)
+
+        messagebox.showinfo("Delete Points", "Delete Range Mode Active (Buffer 0):\n1. Click first boundary.\n2. Click second boundary.\n\nOriginal preserved. Click any Main Buffer thumbnail to exit.")
+        log("Delete Points Mode: Ready in Buffer 0.")
+
+    def _delete_points_stop(self):
+        """Deactivates multi-point deletion mode."""
+        if AXIS_STATE.get('delete_points_active'):
+            AXIS_STATE['delete_points_active'] = False
+            AXIS_STATE['delete_points_x1'] = None
+            canvas = AXIS_STATE.get('canvas_main')
+            if canvas and hasattr(self, '_delete_points_cid'):
+                canvas.mpl_disconnect(self._delete_points_cid)
+            log("Delete Points Mode: Deactivated.")
+
+    def _on_delete_points_click(self, event):
+        """Click handler for two-click range deletion."""
+        if not AXIS_STATE.get('delete_points_active'): return
+        if not event.inaxes: return
+        
+        if AXIS_STATE['delete_points_x1'] is None:
+            # First click
+            AXIS_STATE['delete_points_x1'] = event.xdata
+            # Optional: Draw a vertical marker
+            AXIS_STATE['ax_main'].axvline(event.xdata, color='red', linestyle='--', alpha=0.5)
+            AXIS_STATE['canvas_main'].draw()
+            log(f"Delete Points: First boundary set at X={event.xdata:.3f}. Click second boundary.")
+        else:
+            # Second click
+            x1 = AXIS_STATE['delete_points_x1']
+            x2 = event.xdata
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            
+            cur_buf = AXIS_STATE['CurBuf']
+            spc = AXIS_STATE['Data'][cur_buf]
+            if not spc or spc.get('t') != '1d': return
+            
+            x_data = np.array(spc.get('x', []))
+            y_data = np.array(spc.get('d', []))
+            
+            mask = (x_data < x_min) | (x_data > x_max)
+            spc['x'] = x_data[mask]
+            spc['d'] = y_data[mask]
+            
+            n_del = len(x_data) - len(spc['x'])
+            log(f"Deleted {n_del} points between {x_min:.3f} and {x_max:.3f}")
+            
+            AXIS_STATE['delete_points_x1'] = None # Reset for next pair
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(cur_buf)
+            
+    def _load_stack_list(self):
+        """Assembles a stack from a list of selected image files (AXB/TIF)."""
+        files = filedialog.askopenfilenames(
+            title="Select Image Files for Stack",
+            filetypes=[("Image files", "*.axb *.tif *.tiff"), ("AXIS Binary", "*.axb"), ("TIFF files", "*.tif *.tiff"), ("All files", "*.*")]
+        )
+        if not files:
+            return
+
+        files = sorted(list(files))
+        n_files = len(files)
+        log(f"Assembling stack from {n_files} files...")
+
+        stack_info = [] # List of (data_d, energy, filename)
+        nx, ny = None, None
+
+        for i, f in enumerate(files):
+            ext = os.path.splitext(f)[1].lower()
+            if ext == '.axb':
+                data = axb_load(f, silent=True)
+            elif ext in ('.tif', '.tiff'):
+                # Note: tif_load handles its own dialog if no filename provided.
+                # Here we need a version that takes a filename.
+                # Looking at tif_load.py, it doesn't take filename as arg yet.
+                # I'll need to use PIL directly or modify tif_load.
+                # For now, let's assume we can use a helper or modify tif_load if needed.
+                from PIL import Image
+                try:
+                    with Image.open(f) as img:
+                        if img.mode not in ('L', 'I', 'F'):
+                            img = img.convert('L')
+                        d = np.array(img).T
+                    data = {
+                        't': '2d',
+                        'd': d.astype(np.float32),
+                        'x': np.arange(d.shape[0]),
+                        'y': np.arange(d.shape[1]),
+                        'dl': os.path.basename(f),
+                        'e': 0.0
+                    }
+                except Exception as e:
+                    log(f"Error loading {f}: {e}")
+                    continue
+            else:
+                log(f"Skipping unknown file type: {f}")
+                continue
+
+            if data == 0 or not isinstance(data, dict):
+                log(f"Failed to load {f}")
+                continue
+
+            # Verify dimensions
+            if nx is None:
+                nx, ny = data['d'].shape
+            elif data['d'].shape != (nx, ny):
+                messagebox.showerror("Error", f"File {os.path.basename(f)} has inconsistent dimensions ({data['d'].shape} vs {nx}x{ny}). All files must have the same size.")
+                return
+
+            stack_info.append((data['d'], data.get('e', 0.0), os.path.basename(f)))
+
+        if not stack_info:
+            messagebox.showwarning("Empty Stack", "No valid images were loaded.")
+            return
+
+        # Sort the stack_info
+        # First check if any energies are non-zero
+        all_energies = [item[1] for item in stack_info]
+        if any(e != 0.0 for e in all_energies):
+            # Sort by energy
+            stack_info.sort(key=lambda x: x[1])
+            log("Sorted stack by energy metadata.")
+        else:
+            # Sort by filename using a "natural sort" (numeric awareness)
+            def natural_sort_key(s):
+                return [int(text) if text.isdigit() else text.lower() for text in re.split('([0-9]+)', s)]
+            stack_info.sort(key=lambda x: natural_sort_key(x[2]))
+            log("Sorted stack by filename (natural sort).")
+
+        # Unpack sorted data
+        images = [item[0] for item in stack_info]
+        energies = [item[1] for item in stack_info]
+        filenames = [item[2] for item in stack_info]
+
+        # Stack into 3D array (nx, ny, nz)
+        stack_d = np.stack(images, axis=2)
+        nz = stack_d.shape[2]
+
+        # Handle Energies
+        # If all energies are zero, prompt for a range
+        if all(e == 0.0 for e in energies):
+            start_e = simpledialog.askfloat("Energy Range", "Enter START Energy (eV):", initialvalue=280.0)
+            if start_e is not None:
+                end_e = simpledialog.askfloat("Energy Range", "Enter END Energy (eV):", initialvalue=300.0)
+                if end_e is not None:
+                    energies = np.linspace(start_e, end_e, nz)
+                else:
+                    energies = np.zeros(nz)
+            else:
+                energies = np.zeros(nz)
+        else:
+            energies = np.array(energies)
+
+        # Create stack structure
+        stack_struct = {
+            't': '3d',
+            'd': stack_d,
+            'x': np.arange(nx), # Default pixels
+            'y': np.arange(ny),
+            'z': energies,
+            'xl': 'X (pixels)',
+            'yl': 'Y (pixels)',
+            'zl': 'Energy (eV)',
+            'dl': f"Stacked_{len(stack_info)}_images", # More descriptive
+            'image_dir': os.path.dirname(files[0]),
+            'filenames': filenames # Useful for debugging
+        }
+
+        # Load into app via the standard handler
+        self._load_data(lambda **k: stack_struct, save_prompt=True)
+        log(f"Assembled and loaded stack with {nz} images.")
+
+    def _open_multi_roi(self):
+        """Opens the Multi-ROI selection tool for image stacks."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Multi-ROI", "No stack loaded. Please load a 3D stack first.")
+            return
+        
+        launch_multi_roi(stack, self.master)
+        log("Opened Multi-ROI Selection Tool.")
+
+    def _load_roi_map(self):
+        """Loads an ROI map and extracts spectra from the current stack."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+             messagebox.showwarning("ROI Map", "No stack loaded. Please load a 3D stack first.")
+             return
+             
+        filename = filedialog.askopenfilename(title="Open ROI Map", 
+                                              filetypes=[("AXIS Binary", "*.axb"), ("All files", "*.*")])
+        if not filename: return
+        
+        # We can use the logic inside MultiROIGUI or just launch it and trigger load
+        gui = launch_multi_roi(stack, self.master)
+        gui._load_roi_map(filename=filename)
+        log(f"Loaded ROI map from {filename}")
+
+    def _open_stack_mesh(self):
+        """Opens the Change Mesh (Resample) tool for the current stack."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Stack Mesh", "No stack loaded.")
+            return
+        launch_stack_ops(stack, self.master, 'mesh')
+
+    def _open_stack_size(self):
+        """Opens the Change Size (Crop) tool for the current stack."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Stack Size", "No stack loaded.")
+            return
+        launch_stack_ops(stack, self.master, 'size')
