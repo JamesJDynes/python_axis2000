@@ -44,10 +44,58 @@ def ncb_load(file=None, silent=False):
             
             valid_header = False
             nx, ny, nz = 0, 0, 0
+            x_start, x_stop = 0.0, 0.0
+            y_start, y_stop = 0.0, 0.0
+            found_dat_ranges = False
             dtype = '<f4'
             header_offset = 0
+            scale = 1.0 # Legacy IDL scale factor
             
-            if len(header_bytes) == 12:
+            # --- Try Legacy IDL .dat metadata file FIRST ---
+            dat_file = os.path.splitext(file)[0] + '.dat'
+            if os.path.exists(dat_file):
+                if not silent: print(f"DEBUG: Found legacy .dat metadata: {dat_file}")
+                try:
+                    with open(dat_file, 'r') as df:
+                        # Parse Header (supporting various spacing)
+                        line1 = df.readline().split()
+                        if len(line1) >= 3:
+                            nx, ny = int(line1[0]), int(line1[1])
+                            try:
+                                scale = float(line1[2])
+                            except ValueError:
+                                scale = 1.0
+                            
+                            # Read Range lines
+                            line2 = df.readline().split()
+                            x_start, x_stop = float(line2[0]), float(line2[1])
+                            line3 = df.readline().split()
+                            y_start, y_stop = float(line3[0]), float(line3[1])
+                            found_dat_ranges = True
+                            
+                            # Read nz
+                            line4 = df.readline().strip()
+                            if line4:
+                                nz = int(line4)
+                                
+                            # Byte size check for data type
+                            count = nx * ny * nz
+                            if file_size == count * 2:
+                                dtype = '<i2'
+                                valid_header = True
+                            elif file_size == count * 4:
+                                dtype = '<f4'
+                                valid_header = True
+                            else:
+                                # Headerless raw might have different size, but valid_header stays True if we have nx,ny,nz
+                                valid_header = True
+                                dtype = '<f4'
+                                
+                            if not silent: print(f"DEBUG: .dat dims: {nx}x{ny}x{nz}, scale: {scale}, dtype: {dtype}")
+                except Exception as e:
+                    if not silent: print(f"DEBUG: Error parsing .dat: {e}")
+
+            if not valid_header and len(header_bytes) == 12:
                 # Try Little-Endian
                 nx_le, ny_le, nz_le = struct.unpack('<iii', header_bytes)
                 expected_size_le = 12 + (nx_le * ny_le * nz_le * 4)
@@ -92,7 +140,47 @@ def ncb_load(file=None, silent=False):
                         dtype = '<f4'
                         valid_header = True
 
-            # Fallback 2: Look for SDF header and Smart Search
+            # Fallback 2: Look for Legacy IDL .dat metadata file
+            if not valid_header:
+                dat_file = os.path.splitext(file)[0] + '.dat'
+                if os.path.exists(dat_file):
+                    if not silent: print(f"DEBUG: Found legacy .dat metadata: {dat_file}")
+                    try:
+                        with open(dat_file, 'r') as df:
+                            # Parse Header (supporting various spacing)
+                            line1 = df.readline().split()
+                            if len(line1) >= 3:
+                                nx, ny = int(line1[0]), int(line1[1])
+                                try:
+                                    scale = float(line1[2])
+                                except ValueError:
+                                    scale = 1.0 # Fallback
+                                valid_header = True
+                                
+                                # Skip Range lines
+                                df.readline() # X start/stop
+                                df.readline() # Y start/stop
+                                
+                                # Read nz
+                                line4 = df.readline().strip()
+                                if line4:
+                                    nz = int(line4)
+                                    
+                                # Byte size check for data type
+                                count = nx * ny * nz
+                                if file_size == count * 2:
+                                    dtype = '<i2'
+                                elif file_size == count * 4:
+                                    dtype = '<f4'
+                                else:
+                                    # Heuristic if size doesn't match perfectly
+                                    dtype = '<f4'
+                                
+                                if not silent: print(f"DEBUG: .dat dims: {nx}x{ny}x{nz}, scale: {scale}")
+                    except Exception as e:
+                        if not silent: print(f"DEBUG: Error parsing .dat: {e}")
+
+            # Fallback 3: Look for SDF header and Smart Search
             if not valid_header:
                 dirname = os.path.dirname(file)
                 hdr_files = glob.glob(os.path.join(dirname, "*.hdr"))
@@ -234,13 +322,28 @@ def ncb_load(file=None, silent=False):
             if d.dtype != np.float32:
                 d = d.astype(np.float32)
             
+            # Apply Legacy IDL Scale Factor
+            if scale > 0 and scale != 1.0:
+                d = d / scale
+                if not silent: print(f"DEBUG: Applied intensity scale: {1.0/scale}")
+            elif scale < 0:
+                # scale < 0 often means data is already real in IDL sense
+                pass
+            
             # --- Metadata Loading ---
-            # Check for companion .hdr file to get real axes
-            x_coords = np.arange(nx)
-            y_coords = np.arange(ny)
+            # Default to pixels or found dat ranges
+            if found_dat_ranges:
+                x_coords = np.linspace(x_start, x_stop, nx)
+                y_coords = np.linspace(y_start, y_stop, ny)
+                xl_label = 'X (um)'
+                yl_label = 'Y (um)'
+            else:
+                x_coords = np.arange(nx)
+                y_coords = np.arange(ny)
+                xl_label = 'X-pixels'
+                yl_label = 'Y-pixels'
+            
             z_coords = np.arange(nz)
-            xl_label = 'X-pixels'
-            yl_label = 'Y-pixels'
             zl_label = 'Frame Index'
             
             # Helper to extract points array
@@ -254,11 +357,47 @@ def ncb_load(file=None, silent=False):
                         return np.array(pts, dtype=np.float32)
                 return None
 
-            # Try to load from companion HDR first
-            companion_hdr_file = os.path.splitext(file)[0] + '.hdr'
-            found_valid_z = False
-            
-            if os.path.exists(companion_hdr_file):
+            # 1. Try to load legacy energy/filename info from .dat if we found one
+            dat_file = os.path.splitext(file)[0] + '.dat'
+            filename_list = []
+            if os.path.exists(dat_file):
+                try:
+                    with open(dat_file, 'r') as df:
+                        lines = [l.strip() for l in df.readlines() if l.strip()]
+                        if len(lines) >= 4:
+                            # nz was on line 4 (index 3)
+                            # energies start from line 5 (index 4)
+                            # But energies might be multiple per line or one per line
+                            # IDL readf handles this. We'll read all tokens then split.
+                            all_content = " ".join(lines[4:]).split()
+                            if len(all_content) >= nz:
+                                try:
+                                    z_coords = np.array([float(x) for x in all_content[:nz]])
+                                    zl_label = 'Energy (eV)'
+                                    found_valid_z = True
+                                    
+                                    # Filenames are the remaining tokens or lines?
+                                    # In the new format, filenames are after energies.
+                                    # Heuristic: the remaining lines (not tokens) are filenames
+                                    # because filenames can contain spaces.
+                                    energy_tokens_read = 0
+                                    line_idx = 4
+                                    while energy_tokens_read < nz and line_idx < len(lines):
+                                        energy_tokens_read += len(lines[line_idx].split())
+                                        line_idx += 1
+                                    
+                                    filename_list = lines[line_idx:]
+                                    if len(filename_list) > nz:
+                                        filename_list = filename_list[:nz]
+                                        
+                                except:
+                                    pass
+                except:
+                    pass
+
+            # 2. Try to load from companion HDR if energy still missing
+            if not found_valid_z:
+                companion_hdr_file = os.path.splitext(file)[0] + '.hdr'
                 # print(f"DEBUG: Found companion header: {companion_hdr_file}")
                 try:
                     sdf = parse_sdf(companion_hdr_file)
@@ -346,6 +485,7 @@ def ncb_load(file=None, silent=False):
                 'yl': yl_label,
                 'zl': zl_label,
                 'dl': os.path.basename(file),
+                'filename_list': filename_list,
                 'path': file # Store full path for saving
             }
             

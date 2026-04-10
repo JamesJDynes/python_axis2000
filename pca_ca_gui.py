@@ -3,10 +3,32 @@ from tkinter import ttk, messagebox, filedialog
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.colors import ListedColormap
 from pca_ca_logic import PCACALogic
 from spc_save import spc_save
 from img_save import img_save
 import os
+
+# Original IDL cluster color sequence from aXis2000
+IDL_COLORS = [
+    '#0000FF', # 1: Blue
+    '#FF00FF', # 2: Magenta
+    '#009600', # 3: Green
+    '#FFFF00', # 4: Yellow
+    '#FF0000', # 5: Red
+    '#00C8FF', # 6: Sky Blue
+    '#CD9700', # 7: Brown
+    '#FFBB00', # 8: Gold
+    '#C837FF', # 9: Purple
+    '#FF7F7F', # 10: Rose
+    '#70DA93', # 11: YelGrn
+    '#327DFF', # 12: Cyan
+    '#FF7F00', # 13: Orange
+    '#33FF00', # 14: Lime
+    '#000000', # 15: Black
+    '#FFFFFF'  # 16: White
+]
+CLUSTER_CMAP = ListedColormap(IDL_COLORS)
 
 class PCACADialog(tk.Toplevel):
     def __init__(self, parent, stack_data):
@@ -24,12 +46,13 @@ class PCACADialog(tk.Toplevel):
         print(f"PCA/CA: data label='{self.data_label}'")
         
         # UI State
-        self.current_pc = 0
+        self.current_pc = 1
         self.use_norm = tk.BooleanVar(value=True)
         self.n_clusters = tk.IntVar(value=5)
         self.n_pca_for_cluster = tk.IntVar(value=5)
         self.use_weighting = tk.BooleanVar(value=True)
         self.gamma = tk.DoubleVar(value=0.0)
+        self.cluster_display_mode = tk.IntVar(value=0) # 0=Combined, 1-N=Individual
         
         # Initialize Logic
         self.logic = PCACALogic(self.d, self.energies)
@@ -69,7 +92,7 @@ class PCACADialog(tk.Toplevel):
         tk.Label(side_frame, text="(unit norm per pixel)", font=("Arial", 8, "italic")).pack(anchor='w', pady=(0, 5))
         
         tk.Label(side_frame, text="Select Component:").pack(pady=(10, 0))
-        self.pc_slider = tk.Scale(side_frame, from_=0, to=self.d.shape[2]-1, orient=tk.HORIZONTAL, command=self.on_pc_change)
+        self.pc_slider = tk.Scale(side_frame, from_=1, to=self.d.shape[2], orient=tk.HORIZONTAL, command=self.on_pc_change)
         self.pc_slider.pack(fill=tk.X)
         
         self.lbl_pc_info = tk.Label(side_frame, text="PC 1: 0.00% Variance")
@@ -80,6 +103,12 @@ class PCACADialog(tk.Toplevel):
         self.ax_scree = self.fig_scree.add_subplot(111)
         self.canvas_scree = FigureCanvasTkAgg(self.fig_scree, master=side_frame)
         self.canvas_scree.get_tk_widget().pack(fill=tk.X, pady=10)
+        
+        # Save Results section
+        tk.Label(side_frame, text="Save PCA Results", font=("Arial", 10, "bold")).pack(pady=(15, 5))
+        tk.Button(side_frame, text="Save Eigenimages (PNG)", command=self.on_save_eigenimages).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="Save Eigenvectors (CSV)", command=self.on_save_eigenvectors).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="Save Scree Plot (PNG)", command=self.on_save_scree_plot).pack(fill=tk.X, pady=2)
         
         # Right area for plots
         plot_frame = tk.Frame(self.tab_pca)
@@ -117,8 +146,14 @@ class PCACADialog(tk.Toplevel):
         
         tk.Button(side_frame, text="Calculate Clusters", command=self.on_calculate_clusters, bg="#e6e6fa").pack(fill=tk.X, pady=20)
         
-        tk.Button(side_frame, text="Save Cluster Spectra", command=self.on_save_cluster_spectra).pack(fill=tk.X, pady=5)
-        tk.Button(side_frame, text="Save Cluster Map", command=self.on_save_cluster_map).pack(fill=tk.X, pady=5)
+        tk.Label(side_frame, text="Display Cluster (0=All):").pack(pady=(10, 0))
+        self.cluster_slider = tk.Scale(side_frame, from_=0, to=1, orient=tk.HORIZONTAL, command=self.on_cluster_display_change)
+        self.cluster_slider.pack(fill=tk.X)
+        
+        tk.Label(side_frame, text="Save Cluster Results", font=("Arial", 10, "bold")).pack(pady=(20, 5))
+        tk.Button(side_frame, text="Save Cluster Spectra", command=self.on_save_cluster_spectra).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="Save Cluster Map (Combined)", command=self.on_save_cluster_map).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="Save Individual Clusters (PNG)", command=self.on_save_individual_pngs).pack(fill=tk.X, pady=2)
         
         # Right area
         plot_frame = tk.Frame(self.tab_cluster)
@@ -140,10 +175,11 @@ class PCACADialog(tk.Toplevel):
         try:
             evals, var_ratios = self.logic.calculate_pca(use_normalization=self.use_norm.get())
             self.update_scree_plot()
-            self.on_pc_change(0)
             
             elbow = self.logic.get_scree_elbow()
-            self.n_pca_for_cluster.set(elbow)
+            self.pc_slider.set(elbow)
+            self.on_pc_change(elbow)
+            
             messagebox.showinfo("PCA Calculated", f"PCA completed. Suggested significant components: {elbow}")
         except Exception as e:
             messagebox.showerror("Error", f"Failed to calculate PCA: {e}")
@@ -152,24 +188,26 @@ class PCACADialog(tk.Toplevel):
         self.current_pc = int(val)
         if self.logic.eigenimages is None: return
         
+        idx = self.current_pc - 1
+        
         # Update Eigenimage
         self.ax_eigenimg.clear()
-        img = self.logic.eigenimages[:, :, self.current_pc]
-        self.ax_eigenimg.imshow(img.T, origin='lower', aspect='auto', cmap='RdBu_r')
-        self.ax_eigenimg.set_title(f"Eigenimage - PC {self.current_pc + 1}")
+        img = self.logic.eigenimages[:, :, idx]
+        self.ax_eigenimg.imshow(img.T, origin='lower', aspect='equal', cmap='RdBu_r')
+        self.ax_eigenimg.set_title(f"Eigenimage - PC {self.current_pc}")
         self.canvas_eigenimg.draw()
         
         # Update Eigenvector
         self.ax_eigenvec.clear()
-        vec = self.logic.eigenvecs[:, self.current_pc]
+        vec = self.logic.eigenvecs[:, idx]
         self.ax_eigenvec.plot(self.energies, vec, 'b-')
-        self.ax_eigenvec.set_title(f"Eigenvector - PC {self.current_pc + 1}")
+        self.ax_eigenvec.set_title(f"Eigenvector - PC {self.current_pc}")
         self.ax_eigenvec.set_xlabel("Energy (eV)")
         self.canvas_eigenvec.draw()
         
         # Update label
-        var = self.logic.variance_ratios[self.current_pc] * 100
-        self.lbl_pc_info.config(text=f"PC {self.current_pc + 1}: {var:.2f}% Variance")
+        var = self.logic.variance_ratios[idx] * 100
+        self.lbl_pc_info.config(text=f"PC {self.current_pc}: {var:.2f}% Variance")
 
     def update_scree_plot(self):
         self.ax_scree.clear()
@@ -182,6 +220,100 @@ class PCACADialog(tk.Toplevel):
         self.ax_scree.set_ylabel("Variance")
         self.canvas_scree.draw()
 
+    def on_save_eigenimages(self):
+        if self.logic.eigenimages is None:
+            messagebox.showwarning("Warning", "Calculate PCA first.")
+            return
+
+        # Ask for a base path/filename (without extension)
+        base_path = filedialog.asksaveasfilename(
+            title="Save Eigenimages — enter base filename (e.g. sample_pca)",
+            defaultextension=".png",
+            filetypes=[("PNG files", "*.png"), ("All files", "*.*")]
+        )
+        if not base_path:
+            return
+
+        # Strip any extension the user typed so we manage them ourselves
+        base_no_ext = os.path.splitext(base_path)[0]
+
+        nx, ny, nz = self.logic.eigenimages.shape
+        n_saved = 0
+
+        # Save eigenimages up to current selection: <base>_eigenimage_PC1.png, _PC2.png, ...
+        for i in range(self.current_pc):
+            eimg = self.logic.eigenimages[:, :, i]
+            data_dict = {
+                't': '2d',
+                'd': eimg,
+                'x': np.arange(nx),
+                'y': np.arange(ny),
+                'xl': 'X-pixels',
+                'yl': 'Y-pixels',
+                'dl': f'Eigenimage PC{i+1}'
+            }
+            fname = f"{base_no_ext}_eigenimage_PC{i+1}.png"
+            if img_save(data_dict, filename=fname, format='PNG'):
+                n_saved += 1
+
+        messagebox.showinfo("Saved", f"Saved {n_saved} eigenimages to:\n{os.path.dirname(base_path)}")
+
+    def on_save_eigenvectors(self):
+        if self.logic.eigenvecs is None:
+            messagebox.showwarning("Warning", "Calculate PCA first.")
+            return
+
+        filename = filedialog.asksaveasfilename(
+            title="Save Eigenvectors",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt"), ("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+        if not filename:
+            return
+
+        try:
+            nz_to_save = self.current_pc
+            num_points = len(self.energies)
+            
+            # Standard aXis2000 4-line header format
+            # Line 1: Type/Description
+            # Line 2: Column Headers
+            # Line 3: Number of points
+            # Line 4: X-axis label
+            header = f"% Eigenvectors (PC 1 to {nz_to_save})\n"
+            header += f"% Energy  " + "  ".join([f"PC{i+1}" for i in range(nz_to_save)]) + "\n"
+            header += f"% {num_points}\n"
+            header += f"% Energy (eV)"
+            
+            # Slice eigenvectors to include only the requested components
+            vecs_to_save = self.logic.eigenvecs[:, :nz_to_save]
+            data_to_save = np.column_stack((self.energies, vecs_to_save))
+            
+            # Use double-space delimiter for maximum compatibility with loaders
+            np.savetxt(filename, data_to_save, delimiter="  ", header=header, comments='', fmt="%12.6f")
+            messagebox.showinfo("Saved", f"Saved {nz_to_save} eigenvectors to:\n{filename}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to save eigenvectors: {e}")
+
+    def on_save_scree_plot(self):
+        if self.logic.eigenvals is None:
+            messagebox.showwarning("Warning", "Calculate PCA first.")
+            return
+
+        filename = filedialog.asksaveasfilename(
+            title="Save Scree Plot as PNG",
+            defaultextension=".png",
+            filetypes=[("PNG files", "*.png"), ("All files", "*.*")]
+        )
+        if not filename:
+            return
+
+        try:
+            self.fig_scree.savefig(filename, dpi=300, bbox_inches='tight')
+            messagebox.showinfo("Saved", f"Saved scree plot to:\n{filename}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to save scree plot: {e}")
+
     def on_calculate_clusters(self):
         try:
             nc = self.n_clusters.get()
@@ -192,18 +324,28 @@ class PCACADialog(tk.Toplevel):
             
             # Update Cluster Map
             self.ax_clmap.clear()
-            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='auto', cmap='tab10')
+            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='equal', cmap=CLUSTER_CMAP, vmin=0, vmax=len(IDL_COLORS)-1)
             self.ax_clmap.set_title(f"Cluster Map ({nc} clusters)")
+            
+            # Update slider range
+            self.cluster_slider.config(to=nc)
+            self.cluster_slider.set(0) # Default to combined
+            
             self.canvas_clmap.draw()
             
             # Update Cluster Spectra
             self.ax_clspec.clear()
-            colors = plt.cm.tab10(np.linspace(0, 1, nc))
+            # Use color palette indices corresponding to IDL
             y_label = 'Optical Density' if self.is_od_data else 'Intensity'
+            
+            total_pixels = self.logic.nx * self.logic.ny
             for i in range(nc):
                 sp = clspec[i, :]
-                self.ax_clspec.plot(self.energies, sp, color=colors[i], label=f"C{i+1}")
-                print(f"  Cluster {i+1}: min={sp.min():.4f}  max={sp.max():.4f}  mean={sp.mean():.4f}")
+                count = self.logic.cluster_sizes[i]
+                pct = (count / total_pixels) * 100
+                color = IDL_COLORS[i % len(IDL_COLORS)]
+                self.ax_clspec.plot(self.energies, sp, color=color, label=f"C{i+1} ({pct:.1f}%)")
+                print(f"  Cluster {i+1}: {count} pixels ({pct:.1f}%), min={sp.min():.4f}  max={sp.max():.4f}  mean={sp.mean():.4f}")
             self.ax_clspec.set_title("Average Cluster Spectra")
             self.ax_clspec.set_xlabel("Energy (eV)")
             self.ax_clspec.set_ylabel(y_label)
@@ -212,6 +354,37 @@ class PCACADialog(tk.Toplevel):
             
         except Exception as e:
             messagebox.showerror("Error", f"Clustering failed: {e}")
+
+    def on_cluster_display_change(self, val):
+        if not self.logic.clusters_calculated: return
+        mode = int(val)
+        self.ax_clmap.clear()
+        
+        clmap = self.logic.cluster_map
+        nc = self.n_clusters.get()
+        total_pixels = self.logic.nx * self.logic.ny
+        
+        if mode == 0:
+            # Combined View
+            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='equal', cmap=CLUSTER_CMAP, vmin=0, vmax=len(IDL_COLORS)-1)
+            self.ax_clmap.set_title(f"Combined Cluster Map ({nc} clusters)")
+        else:
+            # Individual Cluster View (Binary mask in cluster's color)
+            cluster_idx = mode - 1
+            mask = (clmap == cluster_idx).astype(np.float32)
+            
+            count = self.logic.cluster_sizes[cluster_idx]
+            pct = (count / total_pixels) * 100
+            
+            # Create a simple binary colormap: background (white/transparent) and cluster color
+            color = IDL_COLORS[cluster_idx % len(IDL_COLORS)]
+            from matplotlib.colors import LinearSegmentedColormap
+            custom_cmap = LinearSegmentedColormap.from_list("custom", ["#FFFFFF", color], N=2)
+            
+            self.ax_clmap.imshow(mask.T, origin='lower', aspect='equal', cmap=custom_cmap)
+            self.ax_clmap.set_title(f"Cluster {mode} Map ({pct:.1f}% pixels)")
+            
+        self.canvas_clmap.draw()
 
     def on_save_cluster_spectra(self):
         if not self.logic.clusters_calculated:
@@ -304,3 +477,40 @@ class PCACADialog(tk.Toplevel):
             f"Saved {n_saved} file(s):\n"
             f"  {os.path.basename(base_no_ext)}_cluster_1{ext}  ...  _cluster_{nc}{ext}\n"
             f"  {os.path.basename(base_no_ext)}_cluster_map{ext}")
+
+    def on_save_individual_pngs(self):
+        if not self.logic.clusters_calculated:
+            messagebox.showwarning("Warning", "Calculate clusters first.")
+            return
+
+        # Ask for a base path/filename (without extension)
+        base_path = filedialog.asksaveasfilename(
+            title="Save Individual Cluster PNGs — enter base filename (e.g. sample_clusters)",
+            defaultextension=".png",
+            filetypes=[("PNG files", "*.png"), ("All files", "*.*")]
+        )
+        if not base_path:
+            return
+
+        base_no_ext = os.path.splitext(base_path)[0]
+        nx, ny = self.logic.cluster_map.shape
+        nc = self.n_clusters.get()
+        n_saved = 0
+
+        # Save individual binary cluster masks as PNG
+        for i in range(nc):
+            mask = (self.logic.cluster_map == i).astype(np.float32)
+            data_mask = {
+                't': '2d',
+                'd': mask,
+                'x': np.arange(nx),
+                'y': np.arange(ny),
+                'xl': 'X-pixels',
+                'yl': 'Y-pixels',
+                'dl': f'Cluster {i+1}'
+            }
+            fname = f"{base_no_ext}_cluster_{i+1}.png"
+            if img_save(data_mask, filename=fname, format='PNG'):
+                n_saved += 1
+
+        messagebox.showinfo("Saved", f"Saved {n_saved} cluster PNGs to:\n{os.path.dirname(base_path)}")

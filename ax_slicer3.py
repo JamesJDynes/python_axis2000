@@ -85,7 +85,7 @@ class Slicer3:
     def update_plots(self):
         # XY Plane
         self.ax_xy.clear()
-        self.ax_xy.imshow(self.data[:, :, self.z_slice].T, origin='lower', aspect='auto', cmap='gray')
+        self.ax_xy.imshow(self.data[:, :, self.z_slice].T, origin='lower', aspect='equal', cmap='gray')
         self.ax_xy.set_title(f'XY Plane (Z = {self.z_slice})')
         self.ax_xy.set_xlabel('X')
         self.ax_xy.set_ylabel('Y')
@@ -93,7 +93,7 @@ class Slicer3:
         
         # XZ Plane
         self.ax_xz.clear()
-        self.ax_xz.imshow(self.data[:, self.y_slice, :].T, origin='lower', aspect='auto', cmap='gray')
+        self.ax_xz.imshow(self.data[:, self.y_slice, :].T, origin='lower', aspect='equal', cmap='gray')
         self.ax_xz.set_title(f'XZ Plane (Y = {self.y_slice})')
         self.ax_xz.set_xlabel('X')
         self.ax_xz.set_ylabel('Z')
@@ -101,7 +101,7 @@ class Slicer3:
         
         # YZ Plane
         self.ax_yz.clear()
-        self.ax_yz.imshow(self.data[self.x_slice, :, :].T, origin='lower', aspect='auto', cmap='gray')
+        self.ax_yz.imshow(self.data[self.x_slice, :, :].T, origin='lower', aspect='equal', cmap='gray')
         self.ax_yz.set_title(f'YZ Plane (X = {self.x_slice})')
         self.ax_yz.set_xlabel('Y')
         self.ax_yz.set_ylabel('Z')

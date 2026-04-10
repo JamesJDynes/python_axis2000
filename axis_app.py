@@ -33,6 +33,7 @@ from ax_calibration import CalibrationDialog
 from ax_zoom_dialog import ZoomDialog
 from axis_app_mixins_1 import AxisAppMixin1
 from axis_app_mixins_2 import AxisAppMixin2
+from ax_nexus_viewer import launch_nexus_viewer
 
 # --- Import and initialize shared state ---
 from axis_com import AXIS_STATE, BUFFER_COLORS
@@ -54,7 +55,10 @@ AXIS_STATE.update({
     'overplot_current_idx': 0,
     'overplot_clicks': [],
     'calibration_dialog': None,
-    'cursor_ref_pos': None
+    'cursor_ref_pos': None,
+    'DefPath': os.getcwd(),
+    'truncate_points_x1': None,
+    'truncate_mode_active': False
 })
 
 def stack_process(filename, **kwargs):
@@ -71,8 +75,9 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         
         callbacks = {
             'exit': self.master.quit,
-            'quit': self.master.quit,
-            'help': lambda: messagebox.showinfo("Not Implemented", "Help not implemented"),
+            'quit': self.master.destroy,
+            'nexus_viewer': self._open_nexus_viewer,
+            'help': self._open_help,
             'reset_colors': lambda: messagebox.showinfo("Not Implemented", "Reset Colors not implemented"),
             'copy_buffer_start': self.start_copy_mode,
             'clear_buffer': self._clear_buffers_dialog,
@@ -175,6 +180,13 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         """Generic handler for loading data. save_prompt controls stack save dialog."""
         data = loader_func(**kwargs)
         if isinstance(data, dict):
+            # Update Default Path for future saves
+            path = data.get('path') or data.get('image_dir')
+            if path:
+                if os.path.isfile(path): path = os.path.dirname(path)
+                AXIS_STATE['DefPath'] = path
+                log(f"Current Path: {path}")
+
             cur_buf = AXIS_STATE['CurBuf']
             if cur_buf == 0: cur_buf = 1
             if data.get('t') == '3d':
@@ -323,6 +335,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
     def handle_destination_selection(self, dest_buf):
         self._modify_point_stop() # Exit point mod mode if active
         self._delete_points_stop() # Exit range delete mode if active
+        self._truncate_spectra_stop() # Exit truncate mode if active
         
         if not AXIS_STATE.get('copy_flag'):
              # Clear overplot when switching buffers normally
@@ -342,6 +355,13 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['CurBuf'] = dest_buf
         AXIS_STATE['Xrng'] = [0.0, 0.0]
         AXIS_STATE['Yrng'] = [0.0, 0.0]
+        
+        data = AXIS_STATE['Data'][dest_buf]
+        if data:
+            path = data.get('path') or data.get('image_dir')
+            if path:
+                log(f"Current Path: {path}")
+
         PlotBuf(dest_buf)
         self._update_zoom_fields()
         
@@ -353,3 +373,10 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['setting_scalebar_pos'] = True
         messagebox.showinfo("Scale Bar Position", "Click on the image to set the new scale bar position.")
         log("Click on image to set scale bar position.")
+
+    def _open_help(self):
+        messagebox.showinfo("Help", "aXis2000 Python Port\n- Use File/Stacks to load data.\n- Click thumbnails to switch buffers.\n- Use Write to export results.")
+
+    def _open_nexus_viewer(self):
+        launch_nexus_viewer(self.master)
+        log("Opened Nexus File Viewer.")

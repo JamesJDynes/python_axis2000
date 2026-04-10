@@ -99,12 +99,12 @@ def stack_wb(file=None, real=False, silent=False, overwrite=False, **kwargs):
                     print(f"Stack write: data rescaled by 1 / {int(round(1./scale))}")
             
             # Convert to integer (IDL fix() truncates towards zero)
-            data_to_write = (image_stack * scale).astype(np.int16) # Assuming 16-bit int
+            # Use Little-Endian (<i2) for IDL on Windows
+            data_to_write = (image_stack * scale).astype('<i2') 
             
             with open(file, 'wb') as f:
                 # IDL writes column-major
                 data_to_write.flatten(order='F').tofile(f)
-                
         else:
             # Real format
             if not silent:
@@ -112,7 +112,8 @@ def stack_wb(file=None, real=False, silent=False, overwrite=False, **kwargs):
             scale = -1.0
             
             with open(file, 'wb') as f:
-                image_stack.astype(np.float32).flatten(order='F').tofile(f)
+                # Use Little-Endian (<f4) for IDL on Windows
+                image_stack.astype('<f4').flatten(order='F').tofile(f)
 
     except Exception as e:
         axis_log(f"Error writing binary file {file}: {e}")
@@ -145,13 +146,14 @@ def stack_wb(file=None, real=False, silent=False, overwrite=False, **kwargs):
             # Number of images
             f.write(f"{nz}\n")
             
-            # Energies
-            # IDL printf writes arrays with some formatting. 
-            # We'll write space-separated values.
-            ev_str = ' '.join([f"{val:.6g}" for val in ev])
-            f.write(f"{ev_str}\n")
+            # Number of images
+            f.write(f"{nz}\n")
             
-            # Filenames
+            # Energies (One per line to match IDL printf in stack_wb.pro)
+            for val in ev:
+                f.write(f"{val:.6g}\n")
+            
+            # Filenames (One per line)
             for name in filename_ev_msec_list:
                 f.write(f"{name}\n")
 

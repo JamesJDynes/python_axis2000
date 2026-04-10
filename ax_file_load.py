@@ -7,9 +7,38 @@ import numpy as np
 def spc_load(file=None, typ='mc', xcol=1, ycol=2, skip=0, **kwargs):
     print(f"spc_load called with: file={file}, xcol={xcol}, ycol={ycol}, skip={skip}")
     if file and os.path.exists(file):
-        data = np.loadtxt(file, skiprows=skip)
-        if data.ndim == 1: data = data.reshape(-1, 1)
-        return {'t': '1d', 'x': data[:, xcol-1], 'd': data[:, ycol-1], 'dl': os.path.basename(file)}
+        try:
+            # Simple delimiter detection (skip comments during peek)
+            delimiter = None
+            with open(file, 'r') as f:
+                # 1. Skip prescribed rows
+                for _ in range(skip): next(f, None)
+                
+                # 2. Find first non-comment line to check for comma
+                first_data_line = None
+                for line in f:
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith('#'):
+                        first_data_line = line
+                        break
+                        
+                if first_data_line and ',' in first_data_line:
+                    delimiter = ','
+            
+            # Load the data
+            data = np.loadtxt(file, skiprows=skip, delimiter=delimiter)
+            if data.ndim == 1: data = data.reshape(-1, 1)
+            
+            # Extract requested columns
+            return {
+                't': '1d', 
+                'x': data[:, xcol-1], 
+                'd': data[:, ycol-1], 
+                'dl': os.path.basename(file)
+            }
+        except Exception as e:
+            print(f"Error in internal spc_load: {e}")
+            raise e # Pass up to apply() for GUI error display
     return None
 
 class FileLoadDialog(simpledialog.Dialog):
@@ -105,13 +134,18 @@ class FileLoadDialog(simpledialog.Dialog):
             return
             
         try:
-            xcol = int(self.xcol_var.get())
-            ycol = int(self.ycol_var.get())
-            skip = int(self.skip_var.get())
+            # 1. Parse Input Fields
+            try:
+                xcol = int(self.xcol_var.get())
+                ycol = int(self.ycol_var.get())
+                skip = int(self.skip_var.get())
+            except ValueError:
+                messagebox.showerror("Error", "Invalid input: X-col, Y-col, and Skip rows must be integers.")
+                self.result = None
+                return
+
+            # 2. Attempt Load
             self.result = spc_load(file=full_path, typ='mc', xcol=xcol, ycol=ycol, skip=skip)
-        except ValueError:
-            messagebox.showerror("Error", "Invalid column or skip row value.")
-            self.result = None
         except Exception as e:
             messagebox.showerror("Error", f"Failed to load file: {e}")
             self.result = None

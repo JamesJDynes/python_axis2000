@@ -20,23 +20,20 @@ class AxisDialog(tk.Frame):
         self.create_main_layout()
 
     def create_top_buttons(self):
-        """Creates the button bars at the top of the window."""
-        button_bar_frame = tk.Frame(self)
-        button_bar_frame.pack(fill=tk.X, padx=5, pady=2)
+        """Creates a single compact button bar at the top."""
+        bar = tk.Frame(self)
+        bar.pack(fill=tk.X, padx=5, pady=1)
 
-        # --- Button Bar 1 ---
-        bar1 = tk.Frame(button_bar_frame)
-        bar1.pack(fill=tk.X)
-        tk.Button(bar1, text="Exit", command=self.callbacks.get('exit')).pack(side=tk.LEFT)
-        tk.Button(bar1, text="Quit", command=self.callbacks.get('quit')).pack(side=tk.LEFT)
-        tk.Button(bar1, text="Help", command=self.callbacks.get('help')).pack(side=tk.LEFT)
+        tk.Button(bar, text="Exit", command=self.callbacks.get('exit')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="Quit", command=self.callbacks.get('quit')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="Nexus", command=self.callbacks.get('nexus_viewer')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="Help", command=self.callbacks.get('help')).pack(side=tk.LEFT, padx=1)
         
-        # --- Button Bar 2 ---
-        bar2 = tk.Frame(button_bar_frame)
-        bar2.pack(fill=tk.X)
-        tk.Button(bar2, text="Reset Colors", command=self.callbacks.get('reset_colors')).pack(side=tk.LEFT)
-        tk.Button(bar2, text="Copy Buffer", command=self.callbacks.get('copy_buffer_start')).pack(side=tk.LEFT)
-        tk.Button(bar2, text="Clear Buffer", command=self.callbacks.get('clear_buffer')).pack(side=tk.LEFT)
+        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=5)
+        
+        tk.Button(bar, text="Reset Colors", command=self.callbacks.get('reset_colors')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="Copy Buffer", command=self.callbacks.get('copy_buffer_start')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="Clear Buffer", command=self.callbacks.get('clear_buffer')).pack(side=tk.LEFT, padx=1)
 
     def create_main_layout(self):
         main_frame = tk.Frame(self)
@@ -44,14 +41,14 @@ class AxisDialog(tk.Frame):
         
         # --- Column 1: YZ Profile and Info ---
         col1 = tk.Frame(main_frame)
-        col1.pack(side=tk.LEFT, fill=tk.Y, padx=5)
+        col1.pack(side=tk.LEFT, fill=tk.Y, padx=2)
         
-        self.fig_yz = plt.Figure(figsize=(1.2, 3.6))
+        self.fig_yz = plt.Figure(figsize=(1.2, 2.8)) # Shrank height from 3.0 to 2.8
         self.ax_yz = self.fig_yz.add_subplot(111)
         self.canvas_yz = FigureCanvasTkAgg(self.fig_yz, master=col1)
         self.canvas_yz.get_tk_widget().pack()
         
-        info_frame = tk.Frame(col1, pady=10)
+        info_frame = tk.Frame(col1, pady=2) # Reduced padding
         info_frame.pack(fill=tk.X)
         
         # Cursor Info
@@ -94,7 +91,7 @@ class AxisDialog(tk.Frame):
         plot_frame = tk.Frame(col2)
         plot_frame.pack(fill=tk.BOTH, expand=True)
         
-        self.fig_main = plt.Figure(figsize=(3.6, 3.6))
+        self.fig_main = plt.Figure(figsize=(3.6, 3.0)) # Shrank height
         self.ax_main = self.fig_main.add_subplot(111)
         self.canvas_main = FigureCanvasTkAgg(self.fig_main, master=plot_frame)
         self.canvas_main.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -178,7 +175,8 @@ class AxisDialog(tk.Frame):
         )
         self.scalebar_check.pack(side=tk.LEFT, padx=5)
 
-        self.fig_xz = plt.Figure(figsize=(3.6, 1.2))
+        self.fig_xz = plt.Figure(figsize=(3.6, 0.75)) # Shrank height further to 0.75
+        self.fig_xz.subplots_adjust(bottom=0.35) # Add space for axis labels
         self.ax_xz = self.fig_xz.add_subplot(111)
         self.canvas_xz = FigureCanvasTkAgg(self.fig_xz, master=col2)
         self.canvas_xz.get_tk_widget().pack(fill=tk.X)
@@ -195,7 +193,7 @@ class AxisDialog(tk.Frame):
         self.thumb_canvases = []
         
         for i in range(9):
-            fig = plt.Figure(figsize=(0.51, 0.51), dpi=100)
+            fig = plt.Figure(figsize=(1.1, 1.1), dpi=100) # Increased size further from 0.8 to 1.1
             ax = fig.add_subplot(111)
             ax.axis('off')
             
@@ -208,14 +206,14 @@ class AxisDialog(tk.Frame):
             self.thumb_axes.append(ax)
             self.thumb_canvases.append(canvas)
             
-        self.uprompt = tk.Text(col4, height=6, wrap=tk.WORD)
-        self.uprompt.pack(pady=5, fill=tk.X)
+        self.uprompt = tk.Text(col4, height=5, wrap=tk.WORD) # Adjusted from 8 to 5 to make room for full buffer list
+        self.uprompt.pack(pady=2, fill=tk.X)
         
         buffer_frame = tk.Frame(col4)
         buffer_frame.pack(fill=tk.BOTH, expand=True)
         tk.Label(buffer_frame, text="Buffers").pack()
         
-        self.buffer_list = tk.Listbox(buffer_frame)
+        self.buffer_list = tk.Listbox(buffer_frame, height=10) # Set back to 10 to see all labels (0-9) without slider
         self.buffer_list.pack(fill=tk.BOTH, expand=True)
         self.buffer_list.bind('<<ListboxSelect>>', self.callbacks.get('on_buffer_select'))
 

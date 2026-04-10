@@ -15,7 +15,7 @@ class PCACALogic:
         self.nx, self.ny, self.nz = data_3d.shape
         self.energies = energies
         # Flattened version: (n_pixels, n_energies)
-        self.data_flat = np.reshape(data_3d, (self.nx * self.ny, self.nz), order='F')
+        self.data_flat = np.reshape(data_3d, (self.nx * self.ny, self.nz))
         
         # Spectral normalization (unit norm per pixel)
         self.norms = np.linalg.norm(self.data_flat, axis=1)
@@ -55,7 +55,7 @@ class PCACALogic:
         # Calculate Eigenimages by projecting data onto eigenvectors
         # (n_pixels, n_energies) dot (n_energies, n_energies) -> (n_pixels, n_energies)
         eigenimages_flat = np.dot(data, self.eigenvecs)
-        self.eigenimages = np.reshape(eigenimages_flat, (self.nx, self.ny, self.nz), order='F')
+        self.eigenimages = np.reshape(eigenimages_flat, (self.nx, self.ny, self.nz))
         
         # Variance ratio
         total_var = np.sum(self.eigenvals)
@@ -84,7 +84,7 @@ class PCACALogic:
         # Extract components and apply weighting
         od_reduced = np.zeros((npixels, nc))
         for i in range(nc):
-            eimage = np.reshape(self.eigenimages[:, :, i], (npixels,), order='F')
+            eimage = np.reshape(self.eigenimages[:, :, i], (npixels,))
             
             if use_weighting and self.eigenvals[0] > 0 and self.eigenvals[i] > 0:
                 # Mantis weighting: subtract DC and scale by eigenvalue ratio
@@ -98,7 +98,7 @@ class PCACALogic:
         centroids, label_indices = kmeans2(od_reduced, n_clusters, iter=100, minit='points')
         
         # Reshape labels to map
-        self.cluster_map = np.reshape(label_indices, (self.nx, self.ny), order='F')
+        self.cluster_map = np.reshape(label_indices, (self.nx, self.ny))
         
         # Calculate cluster average spectra (from original flattened data)
         self.cluster_spectra = np.zeros((n_clusters, self.nz))
@@ -116,12 +116,15 @@ class PCACALogic:
         # Re-map labels
         new_map = np.zeros_like(self.cluster_map)
         new_spectra = np.zeros_like(self.cluster_spectra)
+        new_sizes = np.zeros_like(self.cluster_sizes)
         for new_val, old_val in enumerate(sort_idx):
             new_map[self.cluster_map == old_val] = new_val
             new_spectra[new_val, :] = self.cluster_spectra[old_val, :]
+            new_sizes[new_val] = self.cluster_sizes[old_val]
             
         self.cluster_map = new_map
         self.cluster_spectra = new_spectra
+        self.cluster_sizes = new_sizes
         self.clusters_calculated = True
         
         return self.cluster_map, self.cluster_spectra

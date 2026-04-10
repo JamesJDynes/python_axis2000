@@ -179,9 +179,9 @@ if __name__ == "__main__":
     try:
         import matplotlib.pyplot as plt
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
-        ax1.imshow(d.T, aspect='auto', origin='lower', extent=[x[0], x[-1], y[0], y[-1]])
+        ax1.imshow(d.T, aspect='equal', origin='lower', extent=[x[0], x[-1], y[0], y[-1]])
         ax1.set_title("Original Tilted Linescan")
-        ax2.imshow(aligned_img.T, aspect='auto', origin='lower', extent=[x[0], x[-1], y[0], y[-1]])
+        ax2.imshow(aligned_img.T, aspect='equal', origin='lower', extent=[x[0], x[-1], y[0], y[-1]])
         ax2.set_title("Aligned Linescan")
         plt.show()
     except ImportError:

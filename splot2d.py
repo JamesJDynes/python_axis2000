@@ -40,7 +40,7 @@ def splot2d(s, contour=False, log=False):
 
     # Display the image. Data must be transposed for imshow.
     # origin='lower' places the (0,0) index at the bottom-left.
-    im = ax.imshow(d.T, origin='lower', extent=extent, aspect='auto', norm=norm, cmap='inferno')
+    im = ax.imshow(d.T, origin='lower', extent=extent, aspect='equal', norm=norm, cmap='inferno')
     
     # Overlay contour plot if requested
     if contour:

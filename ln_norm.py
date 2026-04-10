@@ -155,9 +155,9 @@ if __name__ == "__main__":
     try:
         import matplotlib.pyplot as plt
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5), sharey=True)
-        ax1.imshow(d.T, aspect='auto', origin='lower')
+        ax1.imshow(d.T, aspect='equal', origin='lower')
         ax1.set_title("Original")
-        im = ax2.imshow(result['d'].T, aspect='auto', origin='lower')
+        im = ax2.imshow(result['d'].T, aspect='equal', origin='lower')
         ax2.set_title("Normalized (Absorbance)")
         fig.colorbar(im, ax=ax2)
         plt.show()

@@ -21,6 +21,14 @@ class StackAligner:
             
         return img
 
+    def smooth_shifts(self, shifts, window_size=5):
+        """
+        Apply median filtering to remove spikes/outliers from shift arrays.
+        """
+        if len(shifts) < window_size:
+            return shifts
+        return scipy.ndimage.median_filter(shifts, size=window_size)
+
     def calculate_shifts(self, image_stack, ref_index, upsample_factor=5, edge_enhancement='prewitt', gauss_sigma=0, max_shift=0, subregion=None, mode='neighbor'):
         """
         Calculate shifts for the entire stack relative to a reference image.
@@ -92,9 +100,11 @@ class StackAligner:
             
         return x_shifts, y_shifts, errors
 
-    def apply_shifts(self, image_stack, x_shifts, y_shifts, crop=False, fourier_shift=False):
+    def apply_shifts(self, image_stack, x_shifts, y_shifts, crop=False, fourier_shift=False, fill_value=0.0):
         """
         Applies pre-calculated shifts to the stack.
+        fill_value: Value to use for pixels shifted out of the image boundaries.
+                    Default is 0.0 (appropriate for Optical Density).
         """
         nx, ny, nz = image_stack.shape
         aligned_stack = np.zeros_like(image_stack)
@@ -116,8 +126,8 @@ class StackAligner:
                 shifted = np.fft.ifft2(shifted).real
                 aligned_stack[:, :, i] = shifted[10:-10, 10:-10]
             else:
-                outofboundariesval = np.mean(img)
-                shifted_img = scipy.ndimage.shift(img, [dx, dy], mode='constant', cval=outofboundariesval)
+                # Use fill_value instead of mean to avoid absorbance "shrouds" in OD data
+                shifted_img = scipy.ndimage.shift(img, [dx, dy], mode='constant', cval=fill_value)
                 aligned_stack[:, :, i] = shifted_img
                 
         if crop:

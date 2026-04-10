@@ -43,6 +43,8 @@ class StackProcessDialog(tk.Toplevel):
         # Use a property or method to access z to ensure we get updates
         self._z_axis_local = stack_data.get('z', np.arange(self.nz))
         
+        self.auto_contrast = tk.BooleanVar(value=True) # Robust percentile scaling
+        
         self.roi_mode = False
         self.zoom_mode = False
         self.poly_selector = None
@@ -51,8 +53,11 @@ class StackProcessDialog(tk.Toplevel):
         
         # Selection Mode: 'I' or 'I0'
         self.selection_target = tk.StringVar(value='I')
+        self.is_playing = False
+        self.play_ms = 150 # Default 150ms per frame
         
         self.create_widgets()
+        self.reset_export_ranges() # Initialize entries with full stack range
         self.update_display()
         
         # Connect events
@@ -83,11 +88,11 @@ class StackProcessDialog(tk.Toplevel):
         
         # Display File Name
         file_name = self.stack_data.get('dl', 'Unknown File')
-        self.lbl_file_img = tk.Label(img_frame, text=file_name, font=("Arial", 11, "bold"), fg="#333333")
-        self.lbl_file_img.pack(side=tk.TOP, pady=(2, 0), anchor='center')
+        self.lbl_file_img = tk.Label(img_frame, text=file_name, font=("Arial", 10, "bold"), fg="#333333")
+        self.lbl_file_img.pack(side=tk.TOP, pady=0, anchor='center')
         
-        # Reduced figure height further
-        self.fig_img = plt.Figure(figsize=(5, 2.5))
+        # Reduced figure height for vertical compaction
+        self.fig_img = plt.Figure(figsize=(5, 2.1))
         self.ax_img = self.fig_img.add_subplot(111)
         self.canvas_img = FigureCanvasTkAgg(self.fig_img, master=img_frame)
         self.canvas_img.get_tk_widget().pack(fill=tk.BOTH, expand=True)
@@ -97,68 +102,74 @@ class StackProcessDialog(tk.Toplevel):
         ctrl_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5, pady=5)
         
         # Info
-        self.lbl_info = tk.Label(ctrl_frame, text=f"Stack: {self.nx}x{self.ny}x{self.nz}")
+        self.lbl_info = tk.Label(ctrl_frame, text=f"Stack: {self.nx}x{self.ny}x{self.nz}", font=("Arial", 8))
         self.lbl_info.pack(pady=0)
-        self.lbl_energy = tk.Label(ctrl_frame, text="Energy: ---")
+        self.lbl_energy = tk.Label(ctrl_frame, text="Energy: ---", font=("Arial", 8))
         self.lbl_energy.pack(pady=0)
         
-        # Slider
-        tk.Label(ctrl_frame, text="Image Index:").pack(pady=(2, 0))
-        self.slider = tk.Scale(ctrl_frame, from_=0, to=self.nz-1, orient=tk.HORIZONTAL, command=self.on_slider)
-        self.slider.pack(fill=tk.X, pady=0)
+        # Slider + Play Button
+        tk.Label(ctrl_frame, text="Image Index:", font=("Arial", 8)).pack(pady=0)
         
-        # Stack Editing (Row 1)
+        play_frame = tk.Frame(ctrl_frame)
+        play_frame.pack(fill=tk.X, pady=0)
+        
+        self.slider = tk.Scale(play_frame, from_=0, to=self.nz-1, orient=tk.HORIZONTAL, command=self.on_slider)
+        self.slider.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        
+        self.btn_play = tk.Button(play_frame, text="▶", command=self.toggle_playback, width=3, font=("Arial", 10))
+        self.btn_play.pack(side=tk.RIGHT, padx=5)
+        
+        # Stack Editing (Combined)
         row1 = tk.Frame(ctrl_frame)
-        row1.pack(fill=tk.X, pady=2)
-        tk.Button(row1, text="Remove Img", command=self.remove_current_image, bg="#ffcccc", width=10).pack(side=tk.LEFT, padx=2)
-        tk.Button(row1, text="Reshape", command=self.reshape_stack, width=8).pack(side=tk.LEFT, padx=2)
+        row1.pack(fill=tk.X, pady=1)
+        tk.Button(row1, text="Remove", command=self.remove_current_image, bg="#ffcccc", width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row1, text="Reshape", command=self.reshape_stack, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row1, text="Swap XY", command=self.swap_nx_ny, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         
-        # Row 1b: Swap/Flip
         row1b = tk.Frame(ctrl_frame)
-        row1b.pack(fill=tk.X, pady=2)
-        tk.Button(row1b, text="Swap NX/NY", command=self.swap_nx_ny, width=10).pack(side=tk.LEFT, padx=2)
-        tk.Button(row1b, text="Flip V", command=self.flip_v, width=6).pack(side=tk.LEFT, padx=2)
-        tk.Button(row1b, text="Flip H", command=self.flip_h, width=6).pack(side=tk.LEFT, padx=2)
-        
-        # Calibration (Row 2)
-        tk.Button(ctrl_frame, text="Set Energy Axis", command=self.set_energy_axis).pack(fill=tk.X, pady=2)
+        row1b.pack(fill=tk.X, pady=1)
+        tk.Button(row1b, text="Flip V", command=self.flip_v, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row1b, text="Flip H", command=self.flip_h, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row1b, text="Energy Cal", command=self.set_energy_axis, width=10, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         
         # --- Analysis Tools ---
         tk.Label(ctrl_frame, text="Spectrum Extraction:", font=("Arial", 9, "bold")).pack(pady=(5, 2))
         
         # Selection Target (I vs I0)
         mode_frame = tk.Frame(ctrl_frame)
-        mode_frame.pack(fill=tk.X, pady=2)
-        tk.Radiobutton(mode_frame, text="Select I", variable=self.selection_target, value='I', command=self.on_target_change).pack(side=tk.LEFT)
-        tk.Radiobutton(mode_frame, text="Select I0", variable=self.selection_target, value='I0', command=self.on_target_change).pack(side=tk.LEFT, padx=5)
+        mode_frame.pack(fill=tk.X, pady=1)
+        tk.Radiobutton(mode_frame, text="I", variable=self.selection_target, value='I', command=self.on_target_change, font=("Arial", 8)).pack(side=tk.LEFT)
+        tk.Radiobutton(mode_frame, text="I0", variable=self.selection_target, value='I0', command=self.on_target_change, font=("Arial", 8)).pack(side=tk.LEFT)
         tk.Button(mode_frame, text="Load I0", command=self.load_I0_spectrum, font=("Arial", 8)).pack(side=tk.RIGHT)
         
         # Convert to OD Button
         self.btn_convert_od = tk.Button(ctrl_frame, text="Convert Stack to OD", command=self.convert_stack_to_od, bg="#e6e6fa")
         self.btn_convert_od.pack(fill=tk.X, pady=5)
         
-        # Toggles (Row 3)
+        # Selection Mode (Toggles)
         row3 = tk.Frame(ctrl_frame)
-        row3.pack(fill=tk.X, pady=2)
-        self.btn_roi = tk.Button(row3, text="ROI Mode", command=self.toggle_roi, width=10)
-        self.btn_roi.pack(side=tk.LEFT, padx=2)
-        self.btn_zoom = tk.Button(row3, text="Zoom Mode", command=self.toggle_zoom, width=10)
-        self.btn_zoom.pack(side=tk.LEFT, padx=2)
+        row3.pack(fill=tk.X, pady=0)
+        self.btn_roi = tk.Button(row3, text="ROI", command=self.toggle_roi, width=6, font=("Arial", 8))
+        self.btn_roi.pack(side=tk.LEFT, padx=1)
+        self.btn_zoom = tk.Button(row3, text="Zoom", command=self.toggle_zoom, width=6, font=("Arial", 8))
+        self.btn_zoom.pack(side=tk.LEFT, padx=1)
+        tk.Button(row3, text="Reset", command=self.reset_zoom, width=6, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row3, text="Load Mk", command=self.load_mask_and_extract, width=7, font=("Arial", 7)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row3, text="Clr Mk", command=self.clear_mask, width=6, font=("Arial", 7)).pack(side=tk.LEFT, padx=1)
+
+        # PCA Analysis
+        tk.Button(ctrl_frame, text="PCA / Cluster Analysis", command=self.open_pca_ca, bg="#ffe4b5", font=("Arial", 8, "bold")).pack(fill=tk.X, pady=0)
         
-        tk.Button(ctrl_frame, text="Reset Zoom", command=self.reset_zoom).pack(fill=tk.X, pady=2)
-        tk.Button(ctrl_frame, text="Load Mask/ROI", command=self.load_mask_and_extract).pack(fill=tk.X, pady=2)
-        
-        # PCA / CA Analysis Button
-        tk.Button(ctrl_frame, text="PCA / Cluster Analysis", command=self.open_pca_ca, bg="#ffe4b5").pack(fill=tk.X, pady=5)
-        
-        tk.Button(ctrl_frame, text="Clear Mask", command=self.clear_mask).pack(fill=tk.X, pady=2)
-        
-        self.lbl_roi_help = tk.Label(ctrl_frame, text="(Click image for single pixel)", font=("Arial", 8, "italic"))
+        self.lbl_roi_help = tk.Label(ctrl_frame, text="(Click image for single pixel)", font=("Arial", 7, "italic"))
         self.lbl_roi_help.pack(pady=0)
         
         # Status Indicators
         status_frame = tk.Frame(ctrl_frame)
         status_frame.pack(fill=tk.X, pady=2)
+        
+        # Auto-Contrast Checkbox
+        tk.Checkbutton(ctrl_frame, text="Robust Auto-Contrast", variable=self.auto_contrast, command=self.update_display, font=("Arial", 8, "bold"), fg="#1b5e20").pack(fill=tk.X, pady=2)
+        
         self.lbl_status_I = tk.Label(status_frame, text="I: None", fg="red", width=10, anchor='w')
         self.lbl_status_I.pack(side=tk.LEFT)
         self.lbl_status_I0 = tk.Label(status_frame, text="I0: None", fg="red", width=10, anchor='w')
@@ -166,32 +177,60 @@ class StackProcessDialog(tk.Toplevel):
         
         tk.Button(ctrl_frame, text="Clear Selections", command=self.clear_selections).pack(fill=tk.X, pady=2)
         
-        # Spectrum Actions (Row 4)
-        row4 = tk.Frame(ctrl_frame)
-        row4.pack(fill=tk.X, pady=5)
-        self.btn_send = tk.Button(row4, text="Send to Buf", command=self.send_current_spectrum, state='disabled', width=10)
-        self.btn_send.pack(side=tk.LEFT, padx=2)
-        self.btn_save_txt = tk.Button(row4, text="Save Txt", command=self.save_current_spectrum, state='disabled', width=10)
-        self.btn_save_txt.pack(side=tk.LEFT, padx=2)
+        range_lblf = tk.LabelFrame(ctrl_frame, text="Export Range", font=("Arial", 8, "bold"), fg="#1565c0")
+        range_lblf.pack(fill=tk.X, pady=2)
+        
+        def add_range_ui(label, attr_min, attr_max):
+            row = tk.Frame(range_lblf)
+            row.pack(fill=tk.X, pady=0)
+            tk.Label(row, text=f"{label}:", font=("Arial", 8), width=2).pack(side=tk.LEFT)
+            ent_min = tk.Entry(row, width=8, font=("Arial", 8))
+            ent_min.pack(side=tk.LEFT, padx=1)
+            tk.Label(row, text=" - ", font=("Arial", 8)).pack(side=tk.LEFT)
+            ent_max = tk.Entry(row, width=8, font=("Arial", 8))
+            ent_max.pack(side=tk.LEFT, padx=1)
+            setattr(self, attr_min, ent_min)
+            setattr(self, attr_max, ent_max)
 
+        add_range_ui("E", "ent_e_min", "ent_e_max")
+        add_range_ui("X", "ent_x_min", "ent_x_max")
+        add_range_ui("Y", "ent_y_min", "ent_y_max")
+        
+        # Bind Return to update_display for all range entries
+        for ent in [self.ent_e_min, self.ent_e_max, self.ent_x_min, self.ent_x_max, self.ent_y_min, self.ent_y_max]:
+            ent.bind("<Return>", lambda e: self.update_display())
+        
+        tk.Button(range_lblf, text="Reset Ranges", command=self.reset_export_ranges, font=("Arial", 7)).pack(fill=tk.X, pady=0)
+
+        # Spectrum Actions
         row5 = tk.Frame(ctrl_frame)
-        row5.pack(fill=tk.X, pady=2)
-        tk.Button(row5, text="Save Stack", command=self.save_stack, width=10).pack(side=tk.LEFT, padx=2)
-        tk.Button(row5, text="Close", command=self.destroy, width=10).pack(side=tk.LEFT, padx=2)
-
-        # AXB Export (Row 6)
+        row5.pack(fill=tk.X, pady=1)
+        self.btn_send = tk.Button(row5, text="To Buf", command=self.send_current_spectrum, state='disabled', width=7, font=("Arial", 7))
+        self.btn_send.pack(side=tk.LEFT, padx=1)
+        self.btn_save_txt = tk.Button(row5, text="Save Txt", command=self.save_current_spectrum, state='disabled', width=7, font=("Arial", 7))
+        self.btn_save_txt.pack(side=tk.LEFT, padx=1)
+        tk.Button(row5, text="Clear", command=self.clear_selections, width=7, font=("Arial", 7)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row5, text="NCB", command=self.save_stack, width=7, font=("Arial", 7, "bold"), bg="#AED6F1").pack(side=tk.LEFT, padx=1)
+        
+        # Files (Row 6)
         row6 = tk.Frame(ctrl_frame)
-        row6.pack(fill=tk.X, pady=5)
-        self.btn_save_crnt_axb = tk.Button(row6, text="Save Crnt AXB", command=self.save_current_image_axb, width=11, bg="#d1f2eb")
-        self.btn_save_crnt_axb.pack(side=tk.LEFT, padx=2)
-        self.btn_save_all_axb = tk.Button(row6, text="Save All AXB", command=self.save_all_images_axb, width=11, bg="#d1f2eb")
-        self.btn_save_all_axb.pack(side=tk.LEFT, padx=2)
+        row6.pack(fill=tk.X, pady=1)
+        tk.Button(row6, text="GIF Movie", command=self.save_movie_gif, bg="#fff9c4", font=("Arial", 7, "bold"), width=15).pack(side=tk.LEFT, padx=1)
+        tk.Button(row6, text="Close", command=self.destroy, width=15, font=("Arial", 7)).pack(side=tk.LEFT, padx=1)
+
+        # AXB Export (Row 7)
+        row7 = tk.Frame(ctrl_frame)
+        row7.pack(fill=tk.X, pady=1)
+        self.btn_save_crnt_axb = tk.Button(row7, text="Save Crnt AXB", command=self.save_current_image_axb, width=15, bg="#d1f2eb", font=("Arial", 7))
+        self.btn_save_crnt_axb.pack(side=tk.LEFT, padx=1)
+        self.btn_save_all_axb = tk.Button(row7, text="Save All AXB", command=self.save_all_images_axb, width=15, bg="#d1f2eb", font=("Arial", 7))
+        self.btn_save_all_axb.pack(side=tk.LEFT, padx=1)
 
         # --- Bottom Frame: Spectrum Display ---
-        spec_frame = tk.Frame(main_frame, height=150) # Reduced height
+        spec_frame = tk.Frame(main_frame)
         spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
         
-        self.fig_spec = plt.Figure(figsize=(5, 2.0)) # Reduced height
+        self.fig_spec = plt.Figure(figsize=(5, 1.7)) # Reduced height
         self.ax_spec = self.fig_spec.add_subplot(111)
         self.canvas_spec = FigureCanvasTkAgg(self.fig_spec, master=spec_frame)
         self.canvas_spec.get_tk_widget().pack(fill=tk.BOTH, expand=True)
@@ -221,7 +260,31 @@ class StackProcessDialog(tk.Toplevel):
             if len(x) > 1 and len(y) > 1:
                 extent = [x[0], x[-1], y[0], y[-1]]
         
-        self.ax_img.imshow(img.T, origin='lower', aspect='auto', cmap='gray', extent=extent)
+        if self.auto_contrast.get():
+            # Robust scaling: ignore top/bottom 2% of pixels
+            # Handles spikes and low-signal frames gracefully
+            try:
+                vmin, vmax = np.nanpercentile(img, [2, 98])
+                if vmin == vmax: # Handle flat images
+                    vmin, vmax = None, None
+            except:
+                vmin, vmax = None, None
+        else:
+            vmin, vmax = None, None
+
+        self.ax_img.imshow(img.T, origin='lower', aspect='equal', cmap='gray', extent=extent, vmin=vmin, vmax=vmax)
+        
+        # Set Axis Labels
+        if extent:
+            xl = self.stack_data.get('xl', 'X')
+            yl = self.stack_data.get('yl', 'Y')
+            self.ax_img.set_xlabel(xl, fontsize=8)
+            self.ax_img.set_ylabel(yl, fontsize=8)
+            
+            # Update Info Label with pixel size
+            dx = abs(extent[1] - extent[0]) / self.nx
+            dy = abs(extent[3] - extent[2]) / self.ny
+            self.lbl_info.config(text=f"Stack: {self.nx}x{self.ny}x{self.nz}\nPixel Size: {dx:.4g} x {dy:.4g}")
         
         # Overlay Mask if present
         if self.current_mask is not None:
@@ -234,14 +297,20 @@ class StackProcessDialog(tk.Toplevel):
                 mask_overlay[self.current_mask, 3] = 1.0 # Alpha (Solid)
                 
                 # Transpose mask to match image display
-                self.ax_img.imshow(np.transpose(mask_overlay, (1, 0, 2)), origin='lower', aspect='auto', extent=extent, interpolation='nearest')
+                self.ax_img.imshow(np.transpose(mask_overlay, (1, 0, 2)), origin='lower', aspect='equal', extent=extent, interpolation='nearest')
             else:
                 print(f"Warning: Mask shape {self.current_mask.shape} does not match image {self.nx}x{self.ny}")
             
         self.ax_img.set_title(f"Image {self.current_idx + 1}/{self.nz}")
         
-        # Apply Zoom
-        if self.zoom_limits:
+        # Apply View Limits (Export Ranges or Zoom)
+        params = self.get_export_params()
+        if params:
+            # Sync image view with the Export Range entry boxes
+            self.ax_img.set_xlim(params['x_min'], params['x_max'])
+            self.ax_img.set_ylim(params['y_min'], params['y_max'])
+        elif self.zoom_limits:
+            # Fallback to mouse-based zoom if entries are cleared/invalid
             self.ax_img.set_xlim(self.zoom_limits[0], self.zoom_limits[1])
             self.ax_img.set_ylim(self.zoom_limits[2], self.zoom_limits[3])
         
@@ -293,6 +362,7 @@ class StackProcessDialog(tk.Toplevel):
         if self.zoom_mode: self.init_rect_selector()
         
         self.canvas_img.draw()
+        self.update_spectrum_plot()
         
         if self.current_idx < len(self.z_axis):
             e = self.z_axis[self.current_idx]
@@ -667,6 +737,11 @@ class StackProcessDialog(tk.Toplevel):
     def update_spectrum_plot(self):
         self.ax_spec.clear()
         
+        # Apply Energy Limits from entry boxes
+        params = self.get_export_params()
+        if params:
+            self.ax_spec.set_xlim(params['e_min'], params['e_max'])
+        
         if self.spectrum_I and self.spectrum_I0:
             I = self.spectrum_I['data']
             I0 = self.spectrum_I0['data']
@@ -754,13 +829,38 @@ class StackProcessDialog(tk.Toplevel):
     def save_current_spectrum(self):
         if not self.current_result: return
         
-        saved_file = spc_save(self.current_result)
+        params = self.get_export_params()
+        if not params: return
+        
+        e_min, e_max = sorted([params['e_min'], params['e_max']])
+        
+        # Filter 1D data based on E range
+        spc = self.current_result
+        mask = (spc['x'] >= e_min) & (spc['x'] <= e_max)
+        
+        if not np.any(mask):
+            messagebox.showwarning("Save Spectrum", "No spectral points in selected Energy range.")
+            return
+
+        cropped_spc = {
+            't': '1d',
+            'x': spc['x'][mask],
+            'd': spc['d'][mask],
+            'xl': spc.get('xl'),
+            'yl': spc.get('yl'),
+            'dl': spc.get('dl')
+        }
+        
+        saved_file = spc_save(cropped_spc)
         if saved_file:
-            messagebox.showinfo("Saved", f"Spectrum saved to:\n{saved_file}")
+            messagebox.showinfo("Saved", f"Cropped spectrum saved to:\n{saved_file}")
 
     def save_stack(self):
         # Save NCB
-        initial_dir = self.stack_data.get('image_dir')
+        cropped = self._get_cropped_data()
+        if not cropped: return
+        
+        initial_dir = self.stack_data.get('image_dir') or AXIS_STATE.get('DefPath') or os.getcwd()
         
         # Extract scan number (last 3 digits) from data label
         full_name = self.stack_data.get('dl', 'stack')
@@ -776,7 +876,7 @@ class StackProcessDialog(tk.Toplevel):
             else:
                 default_name = f"{digits}.ncb"
         
-        ncb_file = ncb_save(self.stack_data, initialdir=initial_dir, initialfile=default_name)
+        ncb_file = ncb_save(cropped, initialdir=initial_dir, initialfile=default_name)
         
         if ncb_file:
             # Also save HDR with new energy points AND X/Y axes
@@ -796,72 +896,84 @@ class StackProcessDialog(tk.Toplevel):
                 print(f"Error saving HDR: {e}")
 
     def save_current_image_axb(self):
-        """Saves only the currently displayed image as an AXB file."""
-        idx = self.current_idx
-        img_data = self.d[:, :, idx]
-        energy = self.z_axis[idx]
-        z_unit = self.stack_data.get('zl', '').split('(')[-1].strip(')') if '(' in self.stack_data.get('zl', '') else 'eV'
+        """Saves currently displayed image as AXB (binary), respecting X/Y export ranges."""
+        params = self.get_export_params()
+        if not params: return
         
-        # Create a 2D struct with energy in label for visibility on reload
-        s = {
+        x_range = sorted([params['x_min'], params['x_max']])
+        y_range = sorted([params['y_min'], params['y_max']])
+        
+        x_axis = self.stack_data.get('x', np.arange(self.nx, dtype=np.float32))
+        y_axis = self.stack_data.get('y', np.arange(self.ny, dtype=np.float32))
+        
+        x_mask = (x_axis >= x_range[0]) & (x_axis <= x_range[1])
+        y_mask = (y_axis >= y_range[0]) & (y_axis <= y_range[1])
+        
+        if not (np.any(x_mask) and np.any(y_mask)):
+            messagebox.showwarning("Save AXB", "No pixels in selected X/Y range.")
+            return
+
+        img = self.d[:, :, self.current_idx]
+        cropped_img = img[x_mask, :][:, y_mask]
+        
+        data = {
             't': '2d',
-            'd': img_data,
-            'x': self.stack_data.get('x', np.arange(self.nx, dtype=np.float32)),
-            'y': self.stack_data.get('y', np.arange(self.ny, dtype=np.float32)),
+            'd': cropped_img,
+            'x': x_axis[x_mask],
+            'y': y_axis[y_mask],
             'xl': self.stack_data.get('xl', 'X'),
             'yl': self.stack_data.get('yl', 'Y'),
-            'dl': f"{self.stack_data.get('dl', 'stack')}_img_{idx+1} (E={energy:.2f} {z_unit})",
-            'e': energy
+            'dl': f"{os.path.basename(self.stack_data.get('dl', 'image'))}_idx{self.current_idx}",
+            'e': float(self.z_axis[self.current_idx])
         }
         
-        saved_file = axb_save(s)
-        if saved_file:
-            messagebox.showinfo("Saved", f"Current image saved to:\n{saved_file}")
+        from axb_save import axb_save
+        initial_dir = self.stack_data.get('image_dir') or AXIS_STATE.get('DefPath') or os.getcwd()
+        axb_save(data, initialdir=initial_dir)
 
     def save_all_images_axb(self):
-        """Saves all images in the stack as individual numbered AXB files."""
-        if not messagebox.askyesno("Confirm", f"Save all {self.nz} images as individual AXB files?"):
+        """Saves all images in stack as individual AXB files, respecting X/Y export ranges."""
+        params = self.get_export_params()
+        if not params: return
+        
+        x_range = sorted([params['x_min'], params['x_max']])
+        y_range = sorted([params['y_min'], params['y_max']])
+        
+        x_axis = self.stack_data.get('x', np.arange(self.nx, dtype=np.float32))
+        y_axis = self.stack_data.get('y', np.arange(self.ny, dtype=np.float32))
+        
+        x_mask = (x_axis >= x_range[0]) & (x_axis <= x_range[1])
+        y_mask = (y_axis >= y_range[0]) & (y_axis <= y_range[1])
+        
+        if not (np.any(x_mask) and np.any(y_mask)):
+            messagebox.showwarning("Save All AXB", "No pixels in selected X/Y range.")
             return
-            
-        # Get base filename and directory
-        base_file = filedialog.asksaveasfilename(
-            title="Base Filename for Export",
-            defaultextension=".axb",
-            filetypes=[("AXIS Binary", "*.axb"), ("All files", "*.*")],
-            initialfile=os.path.splitext(self.stack_data.get('dl', 'image'))[0]
-        )
-        if not base_file: return
-        
-        dirname = os.path.dirname(base_file)
-        raw_basename = os.path.splitext(os.path.basename(base_file))[0]
-        # Remove any trailing numbers or underscores to avoid doubling
-        basename = re.sub(r'[_]*[0-9]*$', '', raw_basename)
-        
+
+        out_dir = filedialog.askdirectory(title="Select Folder for All AXB Images")
+        if not out_dir: return
+
+        n = self.nz
         count = 0
-        z_unit = self.stack_data.get('zl', '').split('(')[-1].strip(')') if '(' in self.stack_data.get('zl', '') else 'eV'
-        
-        for i in range(self.nz):
-            img_data = self.d[:, :, i]
-            energy = self.z_axis[i]
+        from axb_save import axb_save_silent
+        for i in range(n):
+            img = self.d[:, :, i]
+            cropped_img = img[x_mask, :][:, y_mask]
             
-            # Filename format: name_1.axb, name_2.axb, etc.
-            filename = os.path.join(dirname, f"{basename}_{i+1}.axb")
-            
-            s = {
+            data = {
                 't': '2d',
-                'd': img_data,
-                'x': self.stack_data.get('x', np.arange(self.nx, dtype=np.float32)),
-                'y': self.stack_data.get('y', np.arange(self.ny, dtype=np.float32)),
+                'd': cropped_img,
+                'x': x_axis[x_mask],
+                'y': y_axis[y_mask],
                 'xl': self.stack_data.get('xl', 'X'),
                 'yl': self.stack_data.get('yl', 'Y'),
-                'dl': f"{basename}_{i+1} (E={energy:.2f} {z_unit})",
-                'e': energy
+                'dl': f"frame_{i:03d}",
+                'e': float(self.z_axis[i])
             }
-            # Silent save with IDL compatibility
-            res = axb_save(s, file=filename, silent=True, idl_compat=True)
+            filename = os.path.join(out_dir, f"frame_{i:03d}_{self.z_axis[i]:.2f}eV.axb")
+            res = axb_save_silent(data, filename)
             if res: count += 1
-            
-        messagebox.showinfo("Export Complete", f"Successfully exported {count} images to:\n{dirname}")
+        
+        messagebox.showinfo("Success", f"Saved {count} cropped images to:\n{out_dir}")
 
     def load_mask_and_extract(self):
         """Loads a mask (.axb) or ROI (.roi) and extracts a spectrum."""
@@ -942,22 +1054,43 @@ class StackProcessDialog(tk.Toplevel):
             messagebox.showwarning("Warning", "No stack data available.")
             return
 
+        # 1. Get cropped data based on Export Ranges
+        cropped = self._get_cropped_data()
+        if not cropped:
+            return  # _get_cropped_data shows its own warning if range is invalid
+
+        d_cropped = cropped['d']
+        z_cropped = cropped['z']
+        nz_cropped = len(z_cropped)
+
         if self.is_od_stack:
             # Best case: stack already converted to OD
-            d_for_pca = self.d
+            d_for_pca = d_cropped
             data_label = "OD"
 
         elif self.spectrum_I0:
             # I0 available (from file or region selection) — compute OD on-the-fly.
             # Both sources are raw photon counts from the same stack, so units match.
             try:
-                I0 = self.spectrum_I0['data'].reshape(1, 1, self.nz)
+                # Need to crop the I0 spectrum to match the cropped Z axis
+                params = self.get_export_params()
+                e_range = sorted([params['e_min'], params['e_max']])
+                z_mask = (self.z_axis >= e_range[0]) & (self.z_axis <= e_range[1])
+                I0_cropped = self.spectrum_I0['data'][z_mask]
+
+                if len(I0_cropped) != nz_cropped:
+                    # Fallback/Safety check
+                    print(f"PCA/CA Error: I0 crop length {len(I0_cropped)} != Z crop length {nz_cropped}")
+                    messagebox.showerror("Error", "I0 range mismatch during cropping.")
+                    return
+
+                I0_reshaped = I0_cropped.reshape(1, 1, nz_cropped)
                 with np.errstate(divide='ignore', invalid='ignore'):
-                    ratio = self.d / I0
+                    ratio = d_cropped / I0_reshaped
                     d_for_pca = -np.log(ratio)
                 d_for_pca = np.nan_to_num(d_for_pca, nan=0.0, posinf=0.0, neginf=0.0)
                 data_label = "OD (computed)"
-                print(f"open_pca_ca: OD computed on-the-fly. "
+                print(f"open_pca_ca: OD computed on-the-fly (cropped). "
                       f"Range: {d_for_pca.min():.3f} to {d_for_pca.max():.3f}")
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to compute OD: {e}")
@@ -972,17 +1105,157 @@ class StackProcessDialog(tk.Toplevel):
                     "  • Load an I0 file saved by the Align Stack tool, then click 'Convert Stack to OD'.\n\n"
                     "Do you want to proceed with raw transmitted intensity anyway?"):
                 return
-            d_for_pca = self.d
+            d_for_pca = d_cropped
             data_label = "Intensity"
 
         stack_to_analyze = {
             'd': d_for_pca,
-            'z': self.z_axis,
-            'dl': f"{self.stack_data.get('dl', 'Stack')} [{data_label}]"
+            'z': z_cropped,
+            'dl': f"{self.stack_data.get('dl', 'Stack')} [{data_label}] (Cropped)"
         }
 
         dialog = PCACADialog(self, stack_to_analyze)
         dialog.focus_set()
+
+    def toggle_playback(self):
+        """Toggles the animation of the stack."""
+        self.is_playing = not self.is_playing
+        if self.is_playing:
+            self.btn_play.config(text="■", fg="red")
+            self._animate_step()
+        else:
+            self.btn_play.config(text="▶", fg="black")
+
+    def _animate_step(self):
+        """Increments the stack index and schedules the next frame."""
+        if not self.is_playing:
+            return
+            
+        next_idx = (self.current_idx + 1) % self.nz
+        self.slider.set(next_idx) # This triggers on_slider -> update_display
+        
+        self.after(self.play_ms, self._animate_step)
+
+    def save_movie_gif(self):
+        """Exports the stack as an animated GIF using current contrast settings."""
+        try:
+            import imageio
+        except ImportError:
+            messagebox.showerror("Error", "imageio library not found.\nPlease install it to export movies.")
+            return
+
+        initial_dir = self.stack_data.get('image_dir') or AXIS_STATE.get('DefPath') or os.getcwd()
+        
+        filename = filedialog.asksaveasfilename(
+            title="Save Stack as GIF",
+            initialfile="m.gif",
+            defaultextension=".gif",
+            filetypes=[("GIF files", "*.gif"), ("All files", "*.*")],
+            initialdir=initial_dir
+        )
+        if not filename: return
+
+        from axis_log import log
+        log(f"Exporting stack movie to {filename}...")
+        
+        frames = []
+        for i in range(self.nz):
+            img = self.d[:, :, i]
+            
+            # Apply current contrast settings (consistent with update_display)
+            if self.auto_contrast.get():
+                try:
+                    vmin, vmax = np.nanpercentile(img, [2, 98])
+                    if vmin == vmax: vmin, vmax = np.nanmin(img), np.nanmax(img)
+                except:
+                    vmin, vmax = np.nanmin(img), np.nanmax(img)
+            else:
+                vmin, vmax = np.nanmin(img), np.nanmax(img)
+            
+            if vmin == vmax or np.isnan(vmin) or np.isnan(vmax):
+                frame_uint8 = np.zeros((self.ny, self.nx), dtype=np.uint8)
+            else:
+                # Scale to 0-255
+                frame_norm = (img - vmin) / (vmax - vmin)
+                frame_norm = np.clip(frame_norm, 0, 1)
+                frame_uint0 = (frame_norm * 255).astype(np.uint8)
+                # Correct orientation for imageio (matches matplotlib imshow(img.T, origin='lower'))
+                frame_uint8 = np.flipud(frame_uint0.T)
+            
+            frames.append(frame_uint8)
+
+        try:
+            # duration is seconds per frame
+            imageio.mimsave(filename, frames, duration=self.play_ms/1000.0, loop=0)
+            messagebox.showinfo("Success", f"Movie saved successfully to:\n{filename}")
+            log(f"Successfully saved GIF: {filename}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to save GIF: {e}")
+            log(f"Error saving GIF: {e}")
+
+    def reset_export_ranges(self):
+        """Resets the export ranges to the full stack dimensions."""
+        if not hasattr(self, 'ent_e_min'): return 
+        
+        # Energy (Z)
+        z = self.z_axis
+        self.ent_e_min.delete(0, tk.END); self.ent_e_min.insert(0, f"{z[0]:.4g}")
+        self.ent_e_max.delete(0, tk.END); self.ent_e_max.insert(0, f"{z[-1]:.4g}")
+        
+        # X
+        x_axis = self.stack_data.get('x', np.arange(self.nx, dtype=np.float32))
+        self.ent_x_min.delete(0, tk.END); self.ent_x_min.insert(0, f"{x_axis[0]:.4g}")
+        self.ent_x_max.delete(0, tk.END); self.ent_x_max.insert(0, f"{x_axis[-1]:.4g}")
+            
+        # Y
+        y_axis = self.stack_data.get('y', np.arange(self.ny, dtype=np.float32))
+        self.ent_y_min.delete(0, tk.END); self.ent_y_min.insert(0, f"{y_axis[0]:.4g}")
+        self.ent_y_max.delete(0, tk.END); self.ent_y_max.insert(0, f"{y_axis[-1]:.4g}")
+
+        self.update_display()
+        self.update_spectrum_plot()
+
+    def get_export_params(self):
+        """Returns the current min/max values from the range entry fields."""
+        try:
+            return {
+                'e_min': float(self.ent_e_min.get()), 'e_max': float(self.ent_e_max.get()),
+                'x_min': float(self.ent_x_min.get()), 'x_max': float(self.ent_x_max.get()),
+                'y_min': float(self.ent_y_min.get()), 'y_max': float(self.ent_y_max.get())
+            }
+        except ValueError:
+            messagebox.showerror("Error", "Check Export Range values for non-numeric input.")
+            return None
+
+    def _get_cropped_data(self):
+        """Calculates and returns a cropped subset of the stack data for export."""
+        params = self.get_export_params()
+        if not params: return None
+        
+        e_range = sorted([params['e_min'], params['e_max']])
+        x_range = sorted([params['x_min'], params['x_max']])
+        y_range = sorted([params['y_min'], params['y_max']])
+        
+        z = self.z_axis
+        z_mask = (z >= e_range[0]) & (z <= e_range[1])
+        x_axis = self.stack_data.get('x', np.arange(self.nx, dtype=np.float32))
+        x_mask = (x_axis >= x_range[0]) & (x_axis <= x_range[1])
+        y_axis = self.stack_data.get('y', np.arange(self.ny, dtype=np.float32))
+        y_mask = (y_axis >= y_range[0]) & (y_axis <= y_range[1])
+        
+        if not (np.any(z_mask) and np.any(x_mask) and np.any(y_mask)):
+            messagebox.showwarning("Save", "No data in selected export range.")
+            return None
+            
+        cropped_d = self.d[x_mask, :, :][:, y_mask, :][:, :, z_mask]
+        
+        return {
+            't': '3d', # CRITICAL: ncb_save requires this
+            'd': cropped_d,
+            'x': x_axis[x_mask], 'y': y_axis[y_mask], 'z': z[z_mask],
+            'xl': self.stack_data.get('xl'), 'yl': self.stack_data.get('yl'), 'zl': self.stack_data.get('zl'),
+            'dl': self.stack_data.get('dl')
+        }
 
 def launch_stack_process(stack_data, parent=None):
     if not parent:

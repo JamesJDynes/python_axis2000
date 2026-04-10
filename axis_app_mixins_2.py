@@ -39,6 +39,12 @@ from ax_sf_dialog import ScatteringFactorsDialog
 from ax_regress_spectra import ax_regress_spectra
 from ax_multi_roi import launch_multi_roi
 from ax_stack_ops import launch_stack_ops
+from ax_sgm_stack_load import ax_sgm_stack_load
+from ax_write_xas import ax_write_xas
+from ax_csv_save import save_as_csv
+from scipy.ndimage import rotate
+from scipy.signal import savgol_filter
+from ax_image_repair import ImageRepairDialog, repair_line, repair_point, repair_region, auto_despike
 
 class AxisAppMixin2:
     def _open_stack_fit(self):
@@ -470,6 +476,7 @@ class AxisAppMixin2:
         filename = filedialog.asksaveasfilename(
             title="Save Spectrum",
             defaultextension=".txt",
+            initialdir=AXIS_STATE.get('DefPath'),
             filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
         )
         if not filename: return
@@ -483,6 +490,39 @@ class AxisAppMixin2:
         saved_file = spc_save(data, filename=filename, header_text=header_text)
         if saved_file:
             log(f"Saved Buffer {cur_buf} to SPC: {saved_file}")
+
+    def _save_data_xas(self):
+        """Saves current buffer as XAS."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        if data and data.get('t') == '1d':
+            ax_write_xas(tmp=data)
+        else:
+            messagebox.showwarning("Save XAS", "Current buffer must contain a 1D spectrum.")
+
+    def _save_data_csv(self):
+        """Saves current buffer as CSV."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Save CSV", "Current buffer must contain a 1D spectrum.")
+            return
+            
+        filename = filedialog.asksaveasfilename(
+            title="Save Spectrum as CSV",
+            defaultextension=".csv",
+            initialdir=AXIS_STATE.get('DefPath'),
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+        if not filename: return
+        
+        default_header = data.get('dl', 'Spectrum')
+        header_text = simpledialog.askstring("CSV Metadata", "Enter header comment (optional):", initialvalue=default_header)
+        
+        saved_file = save_as_csv(data, filename=filename, header_text=header_text)
+        if saved_file:
+            log(f"Saved Buffer {cur_buf} to CSV: {saved_file}")
 
     def _view_metadata(self):
         """Displays metadata for the current buffer."""
@@ -955,6 +995,70 @@ class AxisAppMixin2:
                 self._calc_linear_bg()
             return
 
+        # Image Repair Mode
+        if AXIS_STATE.get('image_repair_active'):
+            repair_mode = AXIS_STATE.get('image_repair_mode')
+            params = AXIS_STATE.get('image_repair_params', {})
+            cur_buf = AXIS_STATE['CurBuf']
+            data = AXIS_STATE['Data'][cur_buf]
+            
+            if not data or data.get('t') != '2d':
+                messagebox.showwarning("Image Repair", "Current buffer must contain a 2D image.")
+                return
+
+            x_range, y_range = data['x'], data['y']
+            
+            if repair_mode == 'line':
+                ori = params.get('orientation', 'H')
+                method = params.get('method', 'Average')
+                if ori == 'H':
+                    idx = (np.abs(y_range - event.ydata)).argmin()
+                else:
+                    idx = (np.abs(x_range - event.xdata)).argmin()
+                new_img, err = repair_line(data, idx, ori, method)
+                desc = f" (Line {idx} {method} {ori})"
+                
+            elif repair_mode == 'point':
+                ix = (np.abs(x_range - event.xdata)).argmin()
+                iy = (np.abs(y_range - event.ydata)).argmin()
+                method = params.get('method', 'Median')
+                new_img, err = repair_point(data, ix, iy, method)
+                desc = f" (Point {ix},{iy} {method})"
+                
+            elif repair_mode == 'region':
+                if AXIS_STATE.get('repair_p1') is None:
+                    AXIS_STATE['repair_p1'] = (event.xdata, event.ydata)
+                    log(f"Repair Region: Selection point 1 at {event.xdata:.1f}, {event.ydata:.1f}. Click second point.")
+                    return
+                else:
+                    p1 = AXIS_STATE.pop('repair_p1')
+                    p2 = (event.xdata, event.ydata)
+                    ix1 = (np.abs(x_range - p1[0])).argmin()
+                    ix2 = (np.abs(x_range - p2[0])).argmin()
+                    iy1 = (np.abs(y_range - p1[1])).argmin()
+                    iy2 = (np.abs(y_range - p2[1])).argmin()
+                    
+                    rect = (min(ix1, ix2), max(ix1, ix2), min(iy1, iy2), max(iy1, iy2))
+                    new_img, err = repair_region(data, rect, 'Inpaint')
+                    desc = f" (Region Fix {rect})"
+            else: return
+
+            if err:
+                messagebox.showerror("Error", err)
+                return
+            
+            new_struct = copy.deepcopy(data)
+            new_struct['d'] = new_img
+            new_struct['dl'] += desc
+            if 'source_buf' in new_struct: del new_struct['source_buf']
+            AXIS_STATE['Data'][0] = new_struct
+            AXIS_STATE['Label'][0] = f" 0  {new_struct['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(0)
+            return
+
         cal_dialog = AXIS_STATE.get('calibration_dialog')
         if cal_dialog and cal_dialog.winfo_exists(): cal_dialog.receive_click(event.xdata, event.ydata); return
         if AXIS_STATE.get('setting_scalebar_pos'):
@@ -1096,6 +1200,88 @@ class AxisAppMixin2:
         """Opens the Scattering Factors calculation dialog."""
         ScatteringFactorsDialog(self.master)
 
+    def _image_flip_v(self):
+        """Flip current image vertically."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        dataset = AXIS_STATE.get('Data', [])
+        data = dataset[cur_buf]
+        if data and data.get('t') == '2d':
+            data['d'] = np.flipud(data['d'])
+            log(f"Flipped Buffer {cur_buf} Vertically.")
+            PlotBuf(cur_buf)
+        else:
+            messagebox.showwarning("Transform", "Current buffer must contain a 2D image.")
+
+    def _image_flip_h(self):
+        """Flip current image horizontally."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        dataset = AXIS_STATE.get('Data', [])
+        data = dataset[cur_buf]
+        if data and data.get('t') == '2d':
+            data['d'] = np.fliplr(data['d'])
+            log(f"Flipped Buffer {cur_buf} Horizontally.")
+            PlotBuf(cur_buf)
+        else:
+            messagebox.showwarning("Transform", "Current buffer must contain a 2D image.")
+
+    def _image_rotate_90(self):
+        """Rotate current image 90 degrees CW."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        dataset = AXIS_STATE.get('Data', [])
+        data = dataset[cur_buf]
+        if data and data.get('t') == '2d':
+            # Rotate data (CW)
+            data['d'] = np.rot90(data['d'], k=-1)
+            
+            # Swap axes coordinates and labels
+            x = data.get('x', np.arange(data['d'].shape[1]))
+            y = data.get('y', np.arange(data['d'].shape[0]))
+            xl = data.get('xl', 'X')
+            yl = data.get('yl', 'Y')
+            
+            data['x'], data['y'] = y, x
+            data['xl'], data['yl'] = yl, xl
+            
+            log(f"Rotated Buffer {cur_buf} 90 deg CW.")
+            PlotBuf(cur_buf)
+        else:
+            messagebox.showwarning("Transform", "Current buffer must contain a 2D image.")
+
+    def _image_rotate_arbitrary(self):
+        """Rotate current image by an arbitrary angle."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        if data and data.get('t') == '2d':
+            angle = simpledialog.askfloat("Rotate", "Enter angle in degrees (CCW):", initialvalue=0.0)
+            if angle is None: return
+            
+            # Store original parameters for coordinate calculation
+            x = data.get('x', np.arange(data['d'].shape[1]))
+            y = data.get('y', np.arange(data['d'].shape[0]))
+            x_min, x_max = x[0], x[-1]
+            y_min, y_max = y[0], y[-1]
+            cx, cy = (x_min + x_max)/2, (y_min + y_max)/2
+            w0, h0 = x_max - x_min, y_max - y_min
+
+            # Rotate actual data (reshape=True)
+            data['d'] = rotate(data['d'], angle, reshape=True, order=1, cval=0.0)
+            
+            # New dimensions of the data array
+            ny, nx = data['d'].shape
+            
+            # Recalculate physical extent (bounding box of rotated original box)
+            theta = np.radians(abs(angle))
+            wn = abs(w0 * np.cos(theta)) + abs(h0 * np.sin(theta))
+            hn = abs(w0 * np.sin(theta)) + abs(h0 * np.cos(theta))
+            
+            data['x'] = np.linspace(cx - wn/2, cx + wn/2, nx)
+            data['y'] = np.linspace(cy - hn/2, cy + hn/2, ny)
+            
+            log(f"Rotated Buffer {cur_buf} by {angle} deg.")
+            PlotBuf(cur_buf)
+        else:
+            messagebox.showwarning("Transform", "Current buffer must contain a 2D image.")
+
     def _create_menus(self):
         file_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="File", menu=file_menu)
         
@@ -1110,10 +1296,12 @@ class AxisAppMixin2:
         read_images_graphics_menu.add_command(label="JPG", command=lambda: self._load_data(img_load, values=True))
         read_spectra_menu = tk.Menu(read_menu, tearoff=0); read_menu.add_cascade(label="Spectra", menu=read_spectra_menu)
         read_spectra_menu.add_command(label="AXIS", command=lambda: self._load_data(spc_load, filter='*.txt'))
+        read_spectra_menu.add_command(label="XAS", command=lambda: self._load_data(spc_load, filter='*.xas'))
         read_spectra_menu.add_command(label="multi-column", command=lambda: self._load_data(ax_file_load, group_leader=self.master))
         read_menu.add_command(label="STXM (sdf)", command=lambda: self._load_data(ax_sdf, group_leader=self.master))
         read_menu.add_command(label="STXM (NeXus)", command=lambda: self._load_data(ax_nexus, group_leader=self.master))
         read_menu.add_command(label="PEEM Stack (HDF5+TIFFs)", command=lambda: self._load_data(peem_load))
+        read_menu.add_command(label="SGM Stacks", command=self._load_sgm_stack)
         
         # promoted Write menu to top-level
         write_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Write", menu=write_menu)
@@ -1129,6 +1317,8 @@ class AxisAppMixin2:
         # Write Spectra Submenu
         write_spectra_menu = tk.Menu(write_menu, tearoff=0); write_menu.add_cascade(label="Spectra", menu=write_spectra_menu)
         write_spectra_menu.add_command(label="AXIS", command=self._save_data_spc)
+        write_spectra_menu.add_command(label="XAS", command=self._save_data_xas)
+        write_spectra_menu.add_command(label="CSV", command=self._save_data_csv)
         
         file_menu.add_separator(); file_menu.add_command(label="Exit", command=self.master.quit)
         
@@ -1138,7 +1328,13 @@ class AxisAppMixin2:
         spectra_ops_menu.add_command(label="Linear Background", command=self._linear_background_start) # New menu item
         spectra_ops_menu.add_command(label="Curve Fit (Linear Regression)", command=self._open_curve_fit)
         spectra_ops_menu.add_command(label="Modify one point", command=self._modify_one_point_start)
+        spectra_ops_menu.add_command(label="Normalization", command=self._open_normalization_dialog)
         spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
+        
+        # Truncate Submenu
+        spectra_truncate_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Truncate", menu=spectra_truncate_menu)
+        spectra_truncate_menu.add_command(label="Range (Select 2 points)", command=self._truncate_spectra_start)
+        
         spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
         spectra_menu.add_command(label="View Metadata", command=self._view_metadata)
         
@@ -1188,6 +1384,12 @@ class AxisAppMixin2:
         images_clip_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Clip", menu=images_clip_menu)
         images_clip_menu.add_command(label="Numerical", command=self._open_clip_numerical)
         images_clip_menu.add_command(label="Histogram", command=self._open_clip_histogram)
+        
+        images_transform_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Transform", menu=images_transform_menu)
+        images_transform_menu.add_command(label="Flip Vertical", command=self._image_flip_v)
+        images_transform_menu.add_command(label="Flip Horizontal", command=self._image_flip_h)
+        images_transform_menu.add_command(label="Rotate 90 (CW)", command=self._image_rotate_90)
+        images_transform_menu.add_command(label="Rotate Arbitrary (Deg)", command=self._image_rotate_arbitrary)
         images_avg_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Average Pixels", menu=images_avg_menu)
         images_avg_menu.add_command(label="Whole Image", command=lambda: self._stats_all(ignore_zeros=False))
         images_avg_menu.add_command(label="Whole Image (> 0)", command=lambda: self._stats_all(ignore_zeros=True))
@@ -1196,6 +1398,10 @@ class AxisAppMixin2:
         images_ops_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Operations", menu=images_ops_menu)
         images_ops_menu.add_command(label="Math", command=self._open_image_math) # This method is in Mixin1, but accessible
         images_menu.add_command(label="Convert to OD", command=self._convert_image_od) # New menu item
+        
+        # Image Repair Submenu
+        images_repair_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Image Repair", menu=images_repair_menu)
+        images_repair_menu.add_command(label="Repair Tool Dashboard", command=self._open_image_repair_dialog)
         
         # Generate Mask Submenu
         images_mask_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Generate Mask", menu=images_mask_menu)
@@ -1206,6 +1412,7 @@ class AxisAppMixin2:
         filter_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Filter", menu=filter_menu)
         smooth_submenu = tk.Menu(filter_menu, tearoff=0); filter_menu.add_cascade(label="Smooth", menu=smooth_submenu)
         smooth_submenu.add_command(label="Point-binning", command=self._open_smooth_dialog)
+        smooth_submenu.add_command(label="Savitzky-Golay", command=self._open_savgol_dialog)
 
         display_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Display", menu=display_menu)
         display_menu.add_command(label="9-Spectra-Display", command=self._display_9_spectra)
@@ -1398,6 +1605,75 @@ class AxisAppMixin2:
             AXIS_STATE['delete_points_x1'] = None # Reset for next pair
             self._update_buffer_labels()
             self._update_thumbnails()
+            self._update_thumbnails()
+            PlotBuf(cur_buf)
+
+    def _truncate_spectra_start(self):
+        """Activates spectrum truncation mode (targets Buffer 0)."""
+        if not self._prepare_working_buffer("Truncate"):
+            return
+
+        AXIS_STATE['truncate_mode_active'] = True
+        AXIS_STATE['truncate_points_x1'] = None
+        AXIS_STATE['zoom_mode_active'] = False # Disable zoom
+        if AXIS_STATE.get('rectangle_selector'):
+            AXIS_STATE['rectangle_selector'].set_active(False)
+
+        # Connect event
+        canvas = AXIS_STATE.get('canvas_main')
+        if canvas:
+            if hasattr(self, '_truncate_cid'):
+                canvas.mpl_disconnect(self._truncate_cid)
+            self._truncate_cid = canvas.mpl_connect('button_press_event', self._on_truncate_click)
+
+        messagebox.showinfo("Truncate", "Spectrum Truncation Mode Active (Buffer 0):\n- Click 1: Select start of range\n- Click 2: Select end of range\n\nOriginal preserved. Click any Main Buffer thumbnail to exit.")
+        log("Truncate Mode: Select two boundary points.")
+
+    def _truncate_spectra_stop(self):
+        """Deactivates spectrum truncation mode."""
+        if AXIS_STATE.get('truncate_mode_active'):
+            AXIS_STATE['truncate_mode_active'] = False
+            canvas = AXIS_STATE.get('canvas_main')
+            if canvas and hasattr(self, '_truncate_cid'):
+                canvas.mpl_disconnect(self._truncate_cid)
+            log("Truncate Mode: Deactivated.")
+
+    def _on_truncate_click(self, event):
+        """Click handler for selecting truncation range."""
+        if not AXIS_STATE.get('truncate_mode_active'): return
+        if not event.inaxes: return
+        
+        if AXIS_STATE['truncate_points_x1'] is None:
+            # First click
+            AXIS_STATE['truncate_points_x1'] = event.xdata
+            # Draw a vertical marker
+            AXIS_STATE['ax_main'].axvline(event.xdata, color='green', linestyle='--', alpha=0.5)
+            AXIS_STATE['canvas_main'].draw()
+            log(f"Truncate: First boundary set at X={event.xdata:.3f}. Click second boundary.")
+        else:
+            # Second click
+            x1 = AXIS_STATE['truncate_points_x1']
+            x2 = event.xdata
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            
+            cur_buf = AXIS_STATE['CurBuf']
+            spc = AXIS_STATE['Data'][cur_buf]
+            if not spc or spc.get('t') != '1d': return
+            
+            x_data = np.array(spc.get('x', []))
+            y_data = np.array(spc.get('d', []))
+            
+            # Keep range
+            mask = (x_data >= x_min) & (x_data <= x_max)
+            spc['x'] = x_data[mask]
+            spc['d'] = y_data[mask]
+            
+            dropped = len(x_data) - len(spc['x'])
+            log(f"Truncated spectrum to range [{x_min:.3f}, {x_max:.3f}]. {dropped} points removed.")
+            
+            AXIS_STATE['truncate_points_x1'] = None # Reset for next pair
+            self._update_buffer_labels()
+            self._update_thumbnails()
             PlotBuf(cur_buf)
             
     def _load_stack_list(self):
@@ -1562,3 +1838,175 @@ class AxisAppMixin2:
             messagebox.showwarning("Stack Size", "No stack loaded.")
             return
         launch_stack_ops(stack, self.master, 'size')
+
+    def _load_sgm_stack(self):
+        """Invoke the specialized SGM directory/H5 loader."""
+        self._load_data(ax_sgm_stack_load, save_prompt=True)
+
+    def _open_savgol_dialog(self):
+        """Opens a dialog to get Savitzky-Golay filter parameters."""
+        if not self._prepare_working_buffer("Savitzky-Golay"):
+            return
+        dialog = tk.Toplevel(self.master)
+        dialog.title("Savitzky-Golay Filter")
+        
+        # Center the dialog
+        dialog.geometry("250x120")
+        
+        tk.Label(dialog, text="Window Length (odd):").grid(row=0, column=0, padx=10, pady=5, sticky='e')
+        ent_win = tk.Entry(dialog, width=10)
+        ent_win.insert(0, "5")
+        ent_win.grid(row=0, column=1, padx=10, pady=5)
+        
+        tk.Label(dialog, text="Polynomial Order:").grid(row=1, column=0, padx=10, pady=5, sticky='e')
+        ent_poly = tk.Entry(dialog, width=10)
+        ent_poly.insert(0, "2")
+        ent_poly.grid(row=1, column=1, padx=10, pady=5)
+        
+        def on_apply():
+            try:
+                win_len = int(ent_win.get())
+                poly_order = int(ent_poly.get())
+                if win_len % 2 == 0:
+                    messagebox.showerror("Error", "Window Length must be an odd integer.")
+                    return
+                if poly_order >= win_len:
+                    messagebox.showerror("Error", "Polynomial Order must be less than Window Length.")
+                    return
+                
+                self._apply_savgol_filter(win_len, poly_order)
+                dialog.destroy()
+            except ValueError:
+                messagebox.showerror("Error", "Please enter valid integers.")
+        
+        tk.Button(dialog, text="Apply Filter", command=on_apply).grid(row=2, column=0, columnspan=2, pady=10)
+
+    def _apply_savgol_filter(self, window_len, poly_order):
+        """Applies Savitzky-Golay filtering to the current buffer."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        dataset = AXIS_STATE.get('Data', [])
+        data = dataset[cur_buf]
+        if data and data.get('t') == '1d':
+            # Check if we have enough data points
+            if len(data['d']) < window_len:
+                messagebox.showerror("Error", f"Window length ({window_len}) is greater than data length ({len(data['d'])}).")
+                return
+            
+            # Apply filter
+            data['d'] = savgol_filter(data['d'], window_length=window_len, polyorder=poly_order)
+            log(f"Applied Savitzky-Golay filter (Win={window_len}, Poly={poly_order}) to Buffer {cur_buf}.")
+            PlotBuf(cur_buf)
+        else:
+            messagebox.showwarning("Filter", "Savitzky-Golay filter is currently only for 1D spectra.")
+
+    def _open_normalization_dialog(self):
+        """Opens the XANES normalization tool."""
+        if not self._prepare_working_buffer("Normalization"):
+            return
+        
+        from ax_normalization import launch_normalization
+        launch_normalization(self.master, self)
+
+    def _norm_pick_start(self, dialog_ref, mode):
+        """Initializes the interactive range picker for normalization."""
+        self._norm_pick_active = True
+        self._norm_pick_mode = mode
+        self._norm_dialog_ref = dialog_ref
+        self._norm_pick_x1 = None
+        
+        AXIS_STATE['zoom_mode_active'] = False
+        if AXIS_STATE.get('rectangle_selector'):
+            AXIS_STATE['rectangle_selector'].set_active(False)
+            
+        canvas = AXIS_STATE.get('canvas_main')
+        if canvas:
+            if hasattr(self, '_norm_pick_cid'):
+                canvas.mpl_disconnect(self._norm_pick_cid)
+            self._norm_pick_cid = canvas.mpl_connect('button_press_event', self._on_norm_pick_click)
+        log(f"Pick Mode: Select {mode}-edge boundary 1.")
+
+    def _on_norm_pick_click(self, event):
+        """Click handler for selecting normalization boundaries."""
+        if not getattr(self, '_norm_pick_active', False): return
+        if not event.inaxes: return
+        
+        if getattr(self, '_norm_pick_x1', None) is None:
+            self._norm_pick_x1 = event.xdata
+            AXIS_STATE['ax_main'].axvline(event.xdata, color='blue', linestyle='--', alpha=0.5)
+            AXIS_STATE['canvas_main'].draw()
+            log(f"Pick boundary 1 at {event.xdata:.3f}. Click boundary 2.")
+        else:
+            x1 = self._norm_pick_x1
+            x2 = event.xdata
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            
+            # Update the existing dialog
+            dialog = getattr(self, '_norm_dialog_ref', None)
+            if dialog:
+                if self._norm_pick_mode == 'pre':
+                    dialog.ent_pre_start.delete(0, tk.END)
+                    dialog.ent_pre_start.insert(0, f"{x_min:.2f}")
+                    dialog.ent_pre_end.delete(0, tk.END)
+                    dialog.ent_pre_end.insert(0, f"{x_max:.2f}")
+                else:
+                    dialog.ent_post_start.delete(0, tk.END)
+                    dialog.ent_post_start.insert(0, f"{x_min:.2f}")
+                    dialog.ent_post_end.delete(0, tk.END)
+                    dialog.ent_post_end.insert(0, f"{x_max:.2f}")
+            
+            self._norm_pick_active = False
+            self._norm_pick_x1 = None
+            canvas = AXIS_STATE.get('canvas_main')
+            if canvas and hasattr(self, '_norm_pick_cid'):
+                canvas.mpl_disconnect(self._norm_pick_cid)
+            log(f"Normalization Pick Complete: {x_min:.3f} to {x_max:.3f}")
+            PlotBuf(AXIS_STATE['CurBuf']) # Re-plot to clear the blue lines
+
+    def _norm_pick_stop(self):
+        """Safely disconnects normalization picker."""
+        self._norm_pick_active = False
+        canvas = AXIS_STATE.get('canvas_main')
+        if canvas and hasattr(self, '_norm_pick_cid'):
+            canvas.mpl_disconnect(self._norm_pick_cid)
+
+    def _open_image_repair_dialog(self):
+        """Opens the Advanced Image Repair suite."""
+        ImageRepairDialog(self.master, self._image_repair_callback, self._image_repair_stop)
+
+    def _image_repair_callback(self, active, mode, params):
+        """Handles pick mode activation or automated runs."""
+        if active and mode == 'auto':
+            cur_buf = AXIS_STATE['CurBuf']
+            data = AXIS_STATE['Data'][cur_buf]
+            if not data or data.get('t') != '2d':
+                messagebox.showwarning("Repair", "Target buffer must be a 2D image.")
+                return
+            
+            new_img, msg = auto_despike(data, params.get('sigma', 5.0))
+            new_struct = copy.deepcopy(data)
+            new_struct['d'] = new_img
+            new_struct['dl'] += f" (AutoDespike)"
+            if 'source_buf' in new_struct: del new_struct['source_buf']
+            AXIS_STATE['Data'][0] = new_struct
+            AXIS_STATE['Label'][0] = f" 0  {new_struct['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(0)
+            log(msg)
+            return
+
+        AXIS_STATE['image_repair_active'] = active
+        AXIS_STATE['image_repair_mode'] = mode
+        AXIS_STATE['image_repair_params'] = params
+        if 'repair_p1' in AXIS_STATE: del AXIS_STATE['repair_p1']
+        
+        if active:
+            log(f"Image Repair: {mode.upper()} mode active.")
+        else:
+            log("Image Repair: Pick mode stopped.")
+
+    def _image_repair_stop(self):
+        """Cleanup on dialog close."""
+        AXIS_STATE['image_repair_active'] = False
+        if 'repair_p1' in AXIS_STATE: del AXIS_STATE['repair_p1']

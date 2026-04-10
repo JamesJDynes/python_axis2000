@@ -77,67 +77,93 @@ def spc_load(filename=None, filter=None, silent=False):
         if len(lines) > 0:
             line1 = lines[0]
             
-            # Check if line1 is data
-            is_data_1 = False
-            try:
-                parts = line1.split()
-                if len(parts) >= 2:
-                    float(parts[0]); float(parts[1])
-                    is_data_1 = True
-            except ValueError: pass
+            # --- XAS Detection ---
+            if line1.startswith("*"):
+                # It's an X-ray Absorption Data file. Scan for Formula or Common name as label.
+                for line in lines:
+                    if "Formula:" in line:
+                        header_line = line.split("Formula:", 1)[1].strip()
+                        if header_line: break
+                    if "Common name:" in line:
+                        header_line = line.split("Common name:", 1)[1].strip()
+                        if header_line: break
+                
+                # Find start of data (first line that looks like numeric pairs)
+                for i, line in enumerate(lines):
+                    try:
+                        parts = line.replace(',', ' ').split()
+                        if len(parts) >= 2:
+                            float(parts[0]); float(parts[1])
+                            start_data = i
+                            break
+                    except: continue
+                
+            # Check if line1 is data (if not already handled by XAS check)
+            elif is_data_1 := False: # Placeholder for logic below
+                pass # Original logic continues
             
-            if is_data_1:
-                header_line = ""
-                start_data = 0
+            # (Original logic for other formats)
             else:
-                # Line 1 is not data. Check if it's a format tag like "% 1d"
-                if line1.startswith("%"):
-                    # It's likely a tag. Check Line 2.
-                    if len(lines) > 1:
-                        line2 = lines[1]
-                        # Try to parse as int, potentially with %
-                        try:
-                            count_str = line2.lstrip("%").strip()
-                            num_points = int(count_str)
-                            # Line 1 is header (tag), Line 2 is count
-                            header_line = line1
-                            start_data = 2
-                        except ValueError:
-                            # Line 2 is not count. Check if it's data.
-                            is_data_2 = False
-                            try:
-                                parts = line2.split()
-                                if len(parts) >= 2:
-                                    float(parts[0]); float(parts[1])
-                                    is_data_2 = True
-                            except ValueError: pass
-                            
-                            if is_data_2:
-                                # Line 1 is header, Line 2 is data
-                                header_line = line1
-                                start_data = 1
-                            else:
-                                # Line 2 is NOT count and NOT data. It must be the REAL header.
-                                header_line = line2
-                                start_data = 2
-                                # Check Line 3 for count
-                                if len(lines) > 2:
-                                    try:
-                                        count_str = lines[2].lstrip("%").strip()
-                                        num_points = int(count_str)
-                                        start_data = 3
-                                    except ValueError: pass
+                is_data_1 = False
+                try:
+                    parts = line1.replace(',', ' ').split()
+                    if len(parts) >= 2:
+                        float(parts[0]); float(parts[1])
+                        is_data_1 = True
+                except ValueError: pass
+                
+                if is_data_1:
+                    header_line = ""
+                    start_data = 0
                 else:
-                    # Line 1 is standard header
-                    header_line = line1
-                    start_data = 1
-                    # Check Line 2 for count
-                    if len(lines) > 1:
-                        try:
-                            count_str = lines[1].lstrip("%").strip()
-                            num_points = int(count_str)
-                            start_data = 2
-                        except ValueError: pass
+                    # Line 1 is not data. Check if it's a format tag like "% 1d"
+                    if line1.startswith("%"):
+                        # It's likely a tag. Check Line 2.
+                        if len(lines) > 1:
+                            line2 = lines[1]
+                            # Try to parse as int, potentially with %
+                            try:
+                                count_str = line2.lstrip("%").strip()
+                                num_points = int(count_str)
+                                # Line 1 is header (tag), Line 2 is count
+                                header_line = line1
+                                start_data = 2
+                            except ValueError:
+                                # Line 2 is not count. Check if it's data.
+                                is_data_2 = False
+                                try:
+                                    parts = line2.replace(',', ' ').split()
+                                    if len(parts) >= 2:
+                                        float(parts[0]); float(parts[1])
+                                        is_data_2 = True
+                                except ValueError: pass
+                                
+                                if is_data_2:
+                                    # Line 1 is header, Line 2 is data
+                                    header_line = line1
+                                    start_data = 1
+                                else:
+                                    # Line 2 is NOT count and NOT data. It must be the REAL header.
+                                    header_line = line2
+                                    start_data = 2
+                                    # Check Line 3 for count
+                                    if len(lines) > 2:
+                                        try:
+                                            count_str = lines[2].lstrip("%").strip()
+                                            num_points = int(count_str)
+                                            start_data = 3
+                                        except ValueError: pass
+                    else:
+                        # Line 1 is standard header
+                        header_line = line1
+                        start_data = 1
+                        # Check Line 2 for count
+                        if len(lines) > 1:
+                            try:
+                                count_str = lines[1].lstrip("%").strip()
+                                num_points = int(count_str)
+                                start_data = 2
+                            except ValueError: pass
 
         # Clean header
         if header_line.startswith("%"):
@@ -156,7 +182,7 @@ def spc_load(filename=None, filter=None, silent=False):
             line = lines[i].strip()
             if not line: continue
             
-            parts = line.split()
+            parts = line.replace(',', ' ').split()
             if len(parts) >= 2:
                 try:
                     val_x = float(parts[0])

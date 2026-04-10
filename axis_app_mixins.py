@@ -99,7 +99,7 @@ class AxisAppMixin:
         def normalize(arr): mn, mx = np.min(arr), np.max(arr); return (arr - mn) / (mx - mn) if mx > mn else np.zeros_like(arr)
         rgb = np.dstack((normalize(r_data).T, normalize(g_data).T, normalize(b_data).T))
         top = tk.Toplevel(self.master); top.title(f"RGB Composite (R:{r_idx}, G:{g_idx}, B:{b_idx})")
-        fig = plt.Figure(figsize=(6, 6)); ax = fig.add_subplot(111); ax.imshow(rgb, origin='lower', aspect='auto'); ax.set_title("RGB Composite"); ax.axis('off')
+        fig = plt.Figure(figsize=(6, 6)); ax = fig.add_subplot(111); ax.imshow(rgb, origin='lower', aspect='equal'); ax.set_title("RGB Composite"); ax.axis('off')
         canvas = FigureCanvasTkAgg(fig, master=top); canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True); canvas.draw()
         log(f"Created RGB Composite from Buffers {r_idx}, {g_idx}, {b_idx}")
 

@@ -133,11 +133,11 @@ if __name__ == "__main__":
     try:
         import matplotlib.pyplot as plt
         fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 4))
-        ax1.imshow(image_struct['d'].T, aspect='auto')
+        ax1.imshow(image_struct['d'].T, aspect='equal')
         ax1.set_title("Original")
-        ax2.imshow(binned_img['d'].T, aspect='auto')
+        ax2.imshow(binned_img['d'].T, aspect='equal')
         ax2.set_title("Binned x2")
-        ax3.imshow(meshed_img['d'].T, aspect='auto')
+        ax3.imshow(meshed_img['d'].T, aspect='equal')
         ax3.set_title("Meshed to 80x40")
         plt.show()
     except ImportError:

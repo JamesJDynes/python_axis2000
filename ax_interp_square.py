@@ -139,11 +139,11 @@ if __name__ == "__main__":
         import matplotlib.pyplot as plt
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
         
-        ax1.imshow(image_struct['d'], aspect='auto', 
+        ax1.imshow(image_struct['d'], aspect='equal', 
                    extent=[x[0], x[-1], y[-1], y[0]])
         ax1.set_title("Original (Stretched Display)")
         
-        ax2.imshow(squared_struct['d'], aspect='auto', 
+        ax2.imshow(squared_struct['d'], aspect='equal', 
                    extent=[squared_struct['x'][0], squared_struct['x'][-1], 
                            squared_struct['y'][-1], squared_struct['y'][0]])
         ax2.set_title("Interpolated to Square Pixels")

@@ -34,7 +34,7 @@ def plotsect(s):
 
     # --- Display the image and get user input ---
     fig, ax = plt.subplots()
-    ax.imshow(d.T, origin='lower', extent=[x_axis[0], x_axis[-1], y_axis[0], y_axis[-1]], aspect='auto')
+    ax.imshow(d.T, origin='lower', extent=[x_axis[0], x_axis[-1], y_axis[0], y_axis[-1]], aspect='equal')
     ax.set_title("Select start and end points for the lineout")
     ax.set_xlabel(s.get('xl', ''))
     ax.set_ylabel(s.get('yl', ''))

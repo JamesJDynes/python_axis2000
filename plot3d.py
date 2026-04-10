@@ -88,7 +88,7 @@ def plot3d(s, log=False, norm=False, **kwargs):
         d_slice.T,
         origin='lower',
         extent=extent,
-        aspect='auto',
+        aspect='equal',
         **kwargs
     )
 

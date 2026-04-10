@@ -24,34 +24,120 @@ def ax_deltamin(x):
     if len(x) < 2: return 0.0
     return np.min(np.diff(x))
 
-def write_xas(file, e, d, header=None, formula=None, iseels=False):
+class XasHeaderDialog(tk.Toplevel):
+    """A combined dialog for all 23 XAS header fields."""
+    def __init__(self, parent, initial_vals=None):
+        super().__init__(parent)
+        self.title("XAS Header Settings")
+        self.geometry("500x650")
+        self.result = None
+
+        # Main containing frame
+        main_frame = tk.Frame(self)
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        # Scrollable canvas for many fields
+        canvas = tk.Canvas(main_frame)
+        scrollbar = tk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+        self.scrollable_frame = tk.Frame(canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # All 23 fields
+        self.field_names = [
+            "Formula", "Common name", "Edge", "Acquisition mode", 
+            "Source and purity", "Comments", "Delta eV", "Min eV", 
+            "Max eV", "Y axis", "Contact person", "Write date", 
+            "Journal", "Authors", "Title", "Volume", "Issue number", 
+            "Year", "Pages", "Booktitle", "Editors", "Publisher", "Address"
+        ]
+        
+        self.entries = {}
+        for i, field in enumerate(self.field_names):
+            tk.Label(self.scrollable_frame, text=field + ":").grid(row=i, column=0, sticky="e", pady=4, padx=5)
+            ent = tk.Entry(self.scrollable_frame, width=40)
+            ent.grid(row=i, column=1, sticky="w", padx=5, pady=4)
+            
+            # Pre-fill if value provided
+            if initial_vals and field in initial_vals:
+                ent.insert(0, initial_vals[field])
+            
+            self.entries[field] = ent
+
+        # Action Buttons
+        btn_frame = tk.Frame(self)
+        btn_frame.pack(fill=tk.X, pady=10)
+        
+        ok_btn = tk.Button(btn_frame, text="OK", command=self.on_ok, width=12, bg="#c8e6c9")
+        ok_btn.pack(side=tk.LEFT, padx=60)
+        
+        cancel_btn = tk.Button(btn_frame, text="Cancel", command=self.on_cancel, width=12)
+        cancel_btn.pack(side=tk.RIGHT, padx=60)
+
+        # Keyboard support: Enter key clicks OK
+        self.bind("<Return>", lambda e: self.on_ok())
+        self.bind("<Escape>", lambda e: self.on_cancel())
+
+        # Auto-focus the first field
+        self.entries["Formula"].focus_set()
+        
+        self.transient(parent)
+        self.grab_set()
+        self.wait_window()
+
+    def on_ok(self):
+        self.result = {f: self.entries[f].get() for f in self.field_names}
+        self.destroy()
+
+    def on_cancel(self):
+        self.result = None
+        self.destroy()
+
+def write_xas(file, e, d, header=None, formula=None):
     """
     Writes data to an XAS format file.
-    This is a simplified version of the IDL write_xas procedure.
+    This version uses the exact header format requested by the user.
     """
     try:
         with open(file, 'w') as f:
-            # Write header
+            # Write Top Banner
+            f.write("*********************  X-ray Absorption Data  ********************\n")
+            f.write("*\n")
+            
+            # Write Header Fields
             if header:
                 for key, value in header.items():
-                    f.write(f"{key}: {value}\n")
+                    f.write(f"* {key}: {value if value else ''}\n")
             elif formula:
-                f.write(f"Formula: {formula}\n")
+                f.write(f"* Formula: {formula}\n")
+                # Write empty lines for standard fields even if header not set
+                fields = ["Common name", "Edge", "Acquisition mode", "Source and purity", "Comments"]
+                for field in fields:
+                    f.write(f"* {field}: \n")
             
-            f.write("-" * 20 + "\n")
+            # Data Divider
+            f.write("*--------------------------------------------------------------\n")
             
-            # Write data
-            # Check if d is 1D or 2D (multi-column)
+            # Write data (Energy intensity, space-separated with specific indentation)
             if d.ndim == 1:
                 for i in range(len(e)):
-                    f.write(f"{e[i]:.6f}  {d[i]:.6f}\n")
+                    f.write(f"        {e[i]:.2f}	        {d[i]:.2f}\n")
             else:
                 # Multi-column
                 n_cols = d.shape[0]
                 for i in range(len(e)):
-                    line = f"{e[i]:.6f}"
+                    line = f"        {e[i]:.2f}"
                     for j in range(n_cols):
-                        line += f"  {d[j, i]:.6f}"
+                        line += f"	        {d[j, i]:.2f}"
                     f.write(line + "\n")
                     
         print(f"Successfully wrote to {file}")
@@ -71,6 +157,7 @@ def ax_write_xas(tmp=None, file=None, multi=False, nof=False):
         file = filedialog.asksaveasfilename(
             title="Save XAS file",
             defaultextension=".xas",
+            initialdir=AXIS_STATE.get('DefPath'),
             filetypes=file_types
         )
         if not file: return
@@ -169,59 +256,32 @@ def ax_write_xas(tmp=None, file=None, multi=False, nof=False):
 
     # --- Header handling ---
     header = None
-    iseels = False
     
     if messagebox.askyesno("Question", "Set header(Y/N)?"):
-        if messagebox.askyesno("Question", "Gas database format ? (No = NSLS format header)"):
-            iseels = True
-            base, ext = os.path.splitext(file)
-            file = base + '.os'
-            
-            header = {
-                'Formula': get_text(prompt='Formula'),
-                'Name': get_text(prompt='Name'),
-                'Edge': get_text(prompt='Edge'),
-                'Alpha_Formula': get_text(prompt='Alpha_Formula'),
-                'Data_Source': get_text(prompt='Data_Source'),
-                'Filename': get_text(prompt='Filename', val=os.path.basename(file)),
-                'Ref_Code': get_text(prompt='Ref_Code'),
-                'Write_Date': get_text(prompt='Write_Date', val=datetime.now().strftime("%Y-%m-%d")),
-                'Reference': get_text(prompt='Reference'),
-                'Source_and_Purity': get_text(prompt='Source_&_Purity'),
-                'Acquisition_mode': get_text(prompt='Acquisition_mode'),
-                'File_names': get_text(prompt='File_names')
-            }
+        axis_log("Starting XAS Header Input...")
+        root = AXIS_STATE.get('master')
+        current_date = datetime.now().strftime("%d-%b-%Y").upper()
+        
+        # Prepare auto-filled values
+        initial_vals = {
+            'Formula': tmp.get('dl', '') if tmp else '',
+            'Comments': tmp.get('dl', '') if tmp else '',
+            'Min eV': f"{np.min(e):.3f}",
+            'Max eV': f"{np.max(e):.3f}",
+            'Write date': current_date
+        }
+        
+        # Launch the single-window dialog
+        dialog = XasHeaderDialog(root, initial_vals)
+        if dialog.result:
+            header = dialog.result
+            axis_log("Header data captured.")
         else:
-            # NSLS format
-            header = {
-                'formula': get_text(prompt='formula', val=tmp.get('dl', '') if tmp else ''),
-                'common_name': get_text(prompt='common_name'),
-                'edge': get_text(prompt='edge'),
-                'acquisition_mode': get_text(prompt='acquisition_mode'),
-                'source_purity': get_text(prompt='source_purity'),
-                'comments': get_text(prompt='comments', val=tmp.get('dl', '') if tmp else ''),
-                'delta_ev': get_text(prompt='delta_ev'),
-                'min_ev': f"{np.min(e):.2f}",
-                'max_ev': f"{np.max(e):.2f}",
-                'yaxis': get_text(prompt='yaxis'),
-                'contact_person': get_text(prompt='contact_person'),
-                'write_date': datetime.now().strftime("%Y-%m-%d"),
-                'journal': get_text(prompt='journal'),
-                'authors': get_text(prompt='authors'),
-                'title': get_text(prompt='title'),
-                'volume': get_text(prompt='volume'),
-                'issue_number': get_text(prompt='issue_number'),
-                'year': get_text(prompt='year'),
-                'pages': get_text(prompt='pages'),
-                'booktitle': get_text(prompt='booktitle'),
-                'editors': get_text(prompt='editors'),
-                'publisher': get_text(prompt='publisher'),
-                'address': get_text(prompt='address')
-            }
+            axis_log("Header entry cancelled.")
 
     # --- Write the file ---
-    formula_val = tmp.get('dl', '') if tmp else ''
-    write_xas(file, e, d, header=header, formula=formula_val, iseels=iseels)
+    formula_val = tmp.get('dl', '') if tmp and not header else ''
+    write_xas(file, e, d, header=header, formula=formula_val)
     
     axis_log(f'Spectrum written to XAS file: {fileshort}')
 

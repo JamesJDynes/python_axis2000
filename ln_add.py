@@ -67,7 +67,7 @@ def ln_add(vertical=False):
         print("Select start and end points on the plot.")
         
         fig, ax = plt.subplots()
-        ax.imshow(tmp['d'].T, aspect='auto', origin='lower', 
+        ax.imshow(tmp['d'].T, aspect='equal', origin='lower', 
                   extent=[tmp['x'][0], tmp['x'][-1], tmp['y'][0], tmp['y'][-1]])
         ax.set_title("Click to select start and end of integration range")
         

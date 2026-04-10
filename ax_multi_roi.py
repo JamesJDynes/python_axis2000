@@ -76,7 +76,7 @@ class MultiROIGUI:
         
         # Display Average Image
         avg_img = np.mean(self.stack['d'], axis=2)
-        self.img_artist = self.ax.imshow(avg_img.T, origin='lower', cmap='gray', aspect='auto',
+        self.img_artist = self.ax.imshow(avg_img.T, origin='lower', cmap='gray', aspect='equal',
                                          extent=[self.stack['x'][0], self.stack['x'][-1], 
                                                  self.stack['y'][0], self.stack['y'][-1]])
         self.ax.set_title(f"Select ROIs: {self.stack.get('dl', 'Stack')}")
@@ -215,6 +215,8 @@ class MultiROIGUI:
         points = np.vstack((x_mesh.flatten(), y_mesh.flatten())).T
         
         save_dir = os.path.dirname(self.stack.get('path', ''))
+        if not save_dir:
+            save_dir = AXIS_STATE.get('DefPath', os.getcwd())
         
         for i, roi in enumerate(self.rois):
             mask = roi['path'].contains_points(points).reshape((self.nx, self.ny))
@@ -241,6 +243,7 @@ class MultiROIGUI:
         if not self.rois: return
         
         filename = filedialog.asksaveasfilename(title="Save ROI Map", defaultextension=".axb",
+                                              initialdir=AXIS_STATE.get('DefPath'),
                                               filetypes=[("AXIS Binary", "*.axb"), ("All files", "*.*")])
         if not filename: return
         

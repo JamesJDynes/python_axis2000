@@ -15,6 +15,8 @@ try:
 except ImportError:
     ZSTACK_STATE = {}
 
+from axis_log import log
+
 class ZStackAlignGUI:
     def __init__(self, master, image_stack, apply_callback=None, filename=None, energies=None):
         self.master = master
@@ -30,6 +32,7 @@ class ZStackAlignGUI:
         self.ref_slice = 0
         self.x_shifts = np.zeros(self.nz)
         self.y_shifts = np.zeros(self.nz)
+        self.errors = np.zeros(self.nz)
         
         self.subregion = None # (left, right, bottom, top)
         self.io_mask = None # 2D boolean mask
@@ -57,7 +60,8 @@ class ZStackAlignGUI:
         self.lbl_file_img.pack(side=tk.TOP, pady=(2, 0), anchor='center')
         
         # --- Plots ---
-        self.fig, (self.ax_img, self.ax_shifts) = plt.subplots(2, 1, figsize=(6, 8))
+        self.fig, (self.ax_img, self.ax_shifts, self.ax_errors) = plt.subplots(3, 1, figsize=(6, 10))
+        self.fig.subplots_adjust(hspace=0.4)
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.left_frame)
         self.canvas.draw()
         
@@ -74,7 +78,7 @@ class ZStackAlignGUI:
         )
         self.rect_selector.set_active(False)
         
-        # Click handler for manual points
+        # Click handler for manual points and plot selection
         self.fig.canvas.mpl_connect('button_press_event', self.on_click)
         
         # Image slider
@@ -143,7 +147,9 @@ class ZStackAlignGUI:
         tk.Button(f, text="Clear Subregion", command=self.clear_subregion).grid(row=9, column=0, columnspan=2, pady=2)
         
         # Calculate
-        tk.Button(f, text="Calculate Image Shifts", command=self.calculate_auto_shifts, bg='lightgreen', font=('Arial', 10, 'bold')).grid(row=10, column=0, columnspan=2, pady=20)
+        tk.Button(f, text="Calculate Image Shifts", command=self.calculate_auto_shifts, bg='lightgreen', font=('Arial', 10, 'bold')).grid(row=10, column=0, columnspan=2, pady=10)
+        
+        tk.Button(f, text="Smooth Shifts (Median)", command=self.smooth_all_shifts, bg='#e1f5fe').grid(row=11, column=0, columnspan=2, pady=5)
 
     def setup_manual_controls(self):
         f = self.frame_manual
@@ -243,17 +249,27 @@ class ZStackAlignGUI:
         self.update_image_plot()
 
     def on_click(self, event):
-        if event.inaxes != self.ax_img: return
-        if self.picking_mode == 'manual_ref':
-            self.manual_ref_point = (event.xdata, event.ydata)
-            self.lbl_man_ref.config(text=f"Ref Point: {event.xdata:.1f}, {event.ydata:.1f}")
-            self.set_picking_mode('none')
-            self.update_image_plot()
-        elif self.picking_mode == 'manual_cur':
-            self.manual_cur_point = (event.xdata, event.ydata)
-            self.lbl_man_cur.config(text=f"Cur Point: {event.xdata:.1f}, {event.ydata:.1f}")
-            self.set_picking_mode('none')
-            self.update_image_plot()
+        if not event.inaxes: return
+        
+        # Click on Image axes
+        if event.inaxes == self.ax_img:
+            if self.picking_mode == 'manual_ref':
+                self.manual_ref_point = (event.xdata, event.ydata)
+                self.lbl_man_ref.config(text=f"Ref Point: {event.xdata:.1f}, {event.ydata:.1f}")
+                self.set_picking_mode('none')
+                self.update_image_plot()
+            elif self.picking_mode == 'manual_cur':
+                self.manual_cur_point = (event.xdata, event.ydata)
+                self.lbl_man_cur.config(text=f"Cur Point: {event.xdata:.1f}, {event.ydata:.1f}")
+                self.set_picking_mode('none')
+                self.update_image_plot()
+        
+        # Click on Shift or Error axes - jump to slice
+        elif event.inaxes in [self.ax_shifts, self.ax_errors]:
+            idx = int(round(event.xdata))
+            if 0 <= idx < self.nz:
+                self.slice_var.set(idx)
+                self.on_slice_change(idx)
 
     def apply_manual_shift_current(self):
         if not self.manual_ref_point or not self.manual_cur_point:
@@ -291,6 +307,7 @@ class ZStackAlignGUI:
             )
             self.x_shifts = xs
             self.y_shifts = ys
+            self.errors = errs
             self.update_shifts_plot()
             messagebox.showinfo("Success", "Automatic alignment finished.")
         except Exception as e:
@@ -305,7 +322,22 @@ class ZStackAlignGUI:
             crop = self.crop_var.get()
             fourier = self.fourier_var.get()
             
-            aligned_stack = self.aligner.apply_shifts(self.image_stack, self.x_shifts, self.y_shifts, crop=crop, fourier_shift=fourier)
+            # Determine fill value: 
+            # If stack is likely OD (mean < 5 and contains values > 0), use 0.0.
+            # Otherwise use the mean of the reference slice.
+            # (Note: ZSTACK_STATE may also have 'is_od' set by the caller)
+            is_od = ZSTACK_STATE.get('is_od', False)
+            if not is_od:
+                 # Heuristic check if not explicitly set
+                 if np.mean(self.image_stack) < 5: 
+                     is_od = True
+            
+            fill_val = 0.0 if is_od else np.mean(self.image_stack[:, :, self.ref_slice])
+            
+            aligned_stack = self.aligner.apply_shifts(
+                self.image_stack, self.x_shifts, self.y_shifts, 
+                crop=crop, fourier_shift=fourier, fill_value=fill_val
+            )
             
             if self.apply_callback:
                 self.apply_callback(aligned_stack, self.x_shifts, self.y_shifts)
@@ -315,7 +347,7 @@ class ZStackAlignGUI:
                 ZSTACK_STATE['y_shift'] = self.y_shifts
             
             # Send back to standard state if needed
-            messagebox.showinfo("Success", "Shifts applied successfully!")
+            messagebox.showinfo("Success", f"Shifts applied successfully! (Fill value: {fill_val:.3f})")
         except Exception as e:
             messagebox.showerror("Error", f"Failed to apply shifts: {str(e)}")
         finally:
@@ -338,7 +370,8 @@ class ZStackAlignGUI:
                 messagebox.showerror("Error", f"Failed to save shifts: {str(e)}")
 
     def on_select_io_histogram(self):
-        IoHistogramGUI(self.master, self.image_stack, self.accept_io_mask)
+        # Pass energies to allow spectrum preview
+        IoHistogramGUI(self.master, self.image_stack, self.energies, self.accept_io_mask)
 
     def accept_io_mask(self, mask):
         self.io_mask = mask
@@ -422,11 +455,34 @@ class ZStackAlignGUI:
         self.ax_shifts.plot(self.x_shifts, 'r-o', label='X Shift', markersize=4)
         self.ax_shifts.plot(self.y_shifts, 'b-s', label='Y Shift', markersize=4)
         self.ax_shifts.set_title("Image Shifts")
-        self.ax_shifts.set_xlabel("Image Index")
-        self.ax_shifts.set_ylabel("Shift (Pixels)")
-        self.ax_shifts.legend()
+        self.ax_shifts.set_ylabel("Pixels")
+        self.ax_shifts.legend(fontsize=8)
         self.ax_shifts.grid(True)
+        
+        self.ax_errors.clear()
+        self.ax_errors.plot(self.errors, 'g-h', label='RMS Error', markersize=4)
+        self.ax_errors.set_title("Alignment Error")
+        self.ax_errors.set_xlabel("Image Index")
+        self.ax_errors.set_ylabel("Error")
+        self.ax_errors.grid(True)
+        
         self.canvas.draw_idle()
+        
+        # Update summary stats if calculated
+        if np.any(self.errors != 0):
+            avg_err = np.mean(self.errors)
+            max_err = np.max(self.errors)
+            log(f"Alignment Summary: Avg Error={avg_err:.3f}, Max Error={max_err:.3f}")
+
+    def smooth_all_shifts(self):
+        """Applies median filtering to the calculated shifts to remove outliers."""
+        if not messagebox.askyesno("Smooth Shifts", "Apply median filter to handle spikes in shift data?"):
+            return
+            
+        self.x_shifts = self.aligner.smooth_shifts(self.x_shifts)
+        self.y_shifts = self.aligner.smooth_shifts(self.y_shifts)
+        self.update_shifts_plot()
+        log("Applied median smoothing to alignment shifts.")
 
 def zstack_align():
     image_stack = ZSTACK_STATE.get('image_stack')

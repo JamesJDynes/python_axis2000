@@ -59,7 +59,7 @@ def read_nanomax_image_process(file=None, nof=False, **kwargs):
         
         fig, ax = plt.subplots()
         # Transpose for display to match aXis convention (nx, ny)
-        ax.imshow(data_full.T, origin='lower', aspect='auto')
+        ax.imshow(data_full.T, origin='lower', aspect='equal')
         ax.set_title("Click Top-Left and Bottom-Right of ROI")
         
         points = plt.ginput(2, timeout=-1)

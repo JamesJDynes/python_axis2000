@@ -50,7 +50,7 @@ def splot3d(s):
     
     # Display the average image
     extent = [x_axis[0], x_axis[-1], y_axis[0], y_axis[-1]]
-    ax.imshow(avg_image.T, origin='lower', extent=extent, aspect='auto', cmap='gray')
+    ax.imshow(avg_image.T, origin='lower', extent=extent, aspect='equal', cmap='gray')
     ax.set_title(f"Click to extract spectrum from: {s.get('dl', '')}")
     ax.set_xlabel(s.get('xl', 'X-Axis'))
     ax.set_ylabel(s.get('yl', 'Y-Axis'))

@@ -73,7 +73,7 @@ def region_analyze():
     while True:
         # Display the average image for ROI selection
         fig, ax = plt.subplots()
-        ax.imshow(avg_image.T, origin='lower', cmap='gray', aspect='auto')
+        ax.imshow(avg_image.T, origin='lower', cmap='gray', aspect='equal')
         ax.set_title(f"Analyze Regions for: {s.get('dl', '')}")
         ax.set_xlabel(s.get('xl', 'X'))
         ax.set_ylabel(s.get('yl', 'Y'))

@@ -62,7 +62,7 @@ def plot2d(s, log=False, norm=False, **kwargs):
         d.T,
         origin='lower',
         extent=extent,
-        aspect='auto',
+        aspect='equal',
         **kwargs
     )
 
