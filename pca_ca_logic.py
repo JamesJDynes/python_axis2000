@@ -28,21 +28,29 @@ class PCACALogic:
         self.eigenvecs = None
         self.eigenimages = None
         self.variance_ratios = None
+        self.mean_spectrum = None
         
         self.cluster_map = None
         self.cluster_spectra = None
         self.clusters_calculated = False
 
-    def calculate_pca(self, use_normalization=True):
+    def calculate_pca(self, use_normalization=True, mean_center=True):
         """
         Calculates PCA using the covariance matrix.
         """
         data = self.data_normalized if use_normalization else self.data_flat
         
+        # Mean centering
+        if mean_center:
+            self.mean_spectrum = np.mean(data, axis=0)
+            data_proc = data - self.mean_spectrum
+        else:
+            self.mean_spectrum = np.zeros(self.nz)
+            data_proc = data
+            
         # Covariance matrix (unscaled)
-        # data.T is (n_energies, n_pixels), data is (n_pixels, n_energies)
-        # cov is (n_energies, n_energies)
-        cov = np.dot(data.T, data)
+        # Weight by n-1 for proper variance scaling
+        cov = np.dot(data_proc.T, data_proc) / max(1, (data_proc.shape[0] - 1))
         
         # Eigen decomposition
         evals, evecs = np.linalg.eigh(cov)
@@ -53,8 +61,8 @@ class PCACALogic:
         self.eigenvecs = evecs[:, idx]
         
         # Calculate Eigenimages by projecting data onto eigenvectors
-        # (n_pixels, n_energies) dot (n_energies, n_energies) -> (n_pixels, n_energies)
-        eigenimages_flat = np.dot(data, self.eigenvecs)
+        # Use processed (potentially centered) data
+        eigenimages_flat = np.dot(data_proc, self.eigenvecs)
         self.eigenimages = np.reshape(eigenimages_flat, (self.nx, self.ny, self.nz))
         
         # Variance ratio

@@ -45,9 +45,14 @@ class PCACADialog(tk.Toplevel):
         print(f"PCA/CA: data shape={self.d.shape}, min={self.d.min():.4f}, max={self.d.max():.4f}, mean={self.d.mean():.4f}")
         print(f"PCA/CA: data label='{self.data_label}'")
         
+        # Detect if data is likely OD (small-ish values) vs raw counts (large values)
+        d_mean = float(np.mean(self.d))
+        self.is_od_data = '[OD]' in self.data_label or (d_mean > -2.0 and d_mean < 5.0)
+        
         # UI State
         self.current_pc = 1
-        self.use_norm = tk.BooleanVar(value=True)
+        self.use_norm = tk.BooleanVar(value=not self.is_od_data) # Default OFF for OD
+        self.use_centering = tk.BooleanVar(value=True)
         self.n_clusters = tk.IntVar(value=5)
         self.n_pca_for_cluster = tk.IntVar(value=5)
         self.use_weighting = tk.BooleanVar(value=True)
@@ -56,10 +61,6 @@ class PCACADialog(tk.Toplevel):
         
         # Initialize Logic
         self.logic = PCACALogic(self.d, self.energies)
-        
-        # Detect if data is likely OD (small-ish values) vs raw counts (large values)
-        d_mean = float(np.mean(self.d))
-        self.is_od_data = '[OD]' in self.data_label or (d_mean > -2.0 and d_mean < 5.0)
         
         self.create_widgets()
         
@@ -90,6 +91,9 @@ class PCACADialog(tk.Toplevel):
         
         tk.Checkbutton(side_frame, text="Spectral Normalization", variable=self.use_norm).pack(anchor='w', pady=5)
         tk.Label(side_frame, text="(unit norm per pixel)", font=("Arial", 8, "italic")).pack(anchor='w', pady=(0, 5))
+        
+        tk.Checkbutton(side_frame, text="PCA Mean-Centering", variable=self.use_centering).pack(anchor='w', pady=5)
+        tk.Label(side_frame, text="(subtract mean spectrum)", font=("Arial", 8, "italic")).pack(anchor='w', pady=(0, 5))
         
         tk.Label(side_frame, text="Select Component:").pack(pady=(10, 0))
         self.pc_slider = tk.Scale(side_frame, from_=1, to=self.d.shape[2], orient=tk.HORIZONTAL, command=self.on_pc_change)
@@ -173,7 +177,10 @@ class PCACADialog(tk.Toplevel):
 
     def on_calculate_pca(self):
         try:
-            evals, var_ratios = self.logic.calculate_pca(use_normalization=self.use_norm.get())
+            evals, var_ratios = self.logic.calculate_pca(
+                use_normalization=self.use_norm.get(),
+                mean_center=self.use_centering.get()
+            )
             self.update_scree_plot()
             
             elbow = self.logic.get_scree_elbow()
@@ -333,24 +340,7 @@ class PCACADialog(tk.Toplevel):
             
             self.canvas_clmap.draw()
             
-            # Update Cluster Spectra
-            self.ax_clspec.clear()
-            # Use color palette indices corresponding to IDL
-            y_label = 'Optical Density' if self.is_od_data else 'Intensity'
-            
-            total_pixels = self.logic.nx * self.logic.ny
-            for i in range(nc):
-                sp = clspec[i, :]
-                count = self.logic.cluster_sizes[i]
-                pct = (count / total_pixels) * 100
-                color = IDL_COLORS[i % len(IDL_COLORS)]
-                self.ax_clspec.plot(self.energies, sp, color=color, label=f"C{i+1} ({pct:.1f}%)")
-                print(f"  Cluster {i+1}: {count} pixels ({pct:.1f}%), min={sp.min():.4f}  max={sp.max():.4f}  mean={sp.mean():.4f}")
-            self.ax_clspec.set_title("Average Cluster Spectra")
-            self.ax_clspec.set_xlabel("Energy (eV)")
-            self.ax_clspec.set_ylabel(y_label)
-            self.ax_clspec.legend(loc='upper right', fontsize='small')
-            self.canvas_clspec.draw()
+            self.update_spectra_plot(0)
             
         except Exception as e:
             messagebox.showerror("Error", f"Clustering failed: {e}")
@@ -385,6 +375,56 @@ class PCACADialog(tk.Toplevel):
             self.ax_clmap.set_title(f"Cluster {mode} Map ({pct:.1f}% pixels)")
             
         self.canvas_clmap.draw()
+        
+        # Update Spectra Plot accordingly
+        self.update_spectra_plot(mode)
+
+    def update_spectra_plot(self, mode):
+        """
+        Updates the spectra plot. 
+        If mode == 0, shows all clusters.
+        If mode > 0, shows only that cluster with padded min/max scaling.
+        """
+        if self.logic.cluster_spectra is None: return
+        
+        self.ax_clspec.clear()
+        nc = self.n_clusters.get()
+        y_label = 'Optical Density' if self.is_od_data else 'Intensity'
+        total_pixels = self.logic.nx * self.logic.ny
+        
+        if mode == 0:
+            # Show all spectra
+            for i in range(nc):
+                sp = self.logic.cluster_spectra[i, :]
+                count = self.logic.cluster_sizes[i]
+                pct = (count / total_pixels) * 100
+                color = IDL_COLORS[i % len(IDL_COLORS)]
+                self.ax_clspec.plot(self.energies, sp, color=color, label=f"C{i+1} ({pct:.1f}%)")
+            self.ax_clspec.set_title("Average Cluster Spectra (Combined)")
+            self.ax_clspec.legend(loc='upper right', fontsize='small')
+        else:
+            # Show only the selected cluster
+            cluster_idx = mode - 1
+            sp = self.logic.cluster_spectra[cluster_idx, :]
+            count = self.logic.cluster_sizes[cluster_idx]
+            pct = (count / total_pixels) * 100
+            color = IDL_COLORS[cluster_idx % len(IDL_COLORS)]
+            
+            self.ax_clspec.plot(self.energies, sp, color=color, linewidth=2, label=f"C{mode} ({pct:.1f}%)")
+            self.ax_clspec.set_title(f"Cluster {mode} Average Spectrum")
+            
+            # Application of padding above and below min/max
+            ymin, ymax = np.min(sp), np.max(sp)
+            yrange = ymax - ymin
+            if yrange == 0: yrange = 0.1 # Avoid zero range
+            padding = yrange * 0.1 # 10% padding
+            
+            self.ax_clspec.set_ylim(ymin - padding, ymax + padding)
+            self.ax_clspec.legend(loc='upper right')
+
+        self.ax_clspec.set_xlabel("Energy (eV)")
+        self.ax_clspec.set_ylabel(y_label)
+        self.canvas_clspec.draw()
 
     def on_save_cluster_spectra(self):
         if not self.logic.clusters_calculated:

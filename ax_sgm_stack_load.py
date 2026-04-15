@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, Toplevel, Frame, Label, Button, Entr
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from scipy.optimize import curve_fit
+from scipy.signal import find_peaks
 from axis_log import log
 
 def ax_sgm_stack_load():
@@ -582,6 +583,65 @@ def _select_sgm_channel_diag(sdds, csvs, h5_header, folder_data):
     
     top._master_spc = None
     top._gauss_params = [] # List of peak dicts {c, s, a}
+    top._peak_markers = [] # Matplotlib artist refs
+
+    def find_peaks_auto():
+        if top._master_spc is None:
+            compute_master()
+            if top._master_spc is None: return
+
+        # Get sensitivity from UI
+        try:
+            sens = float(sens_var.get())
+            # Map 1-100 to a prominence factor (0.1 to 0.0001 of max)
+            # Higher sensitivity = Lower prominence
+            prom_factor = 0.5 * (101 - sens) / 1000.0 
+        except:
+            prom_factor = 0.05
+
+        # Find peaks with prominence threshold
+        max_h = np.max(top._master_spc)
+        peaks, props = find_peaks(top._master_spc, prominence=max_h * prom_factor, distance=5 if sens > 80 else 10)
+
+        # Clear old markers
+        for m in top._peak_markers:
+            try: m.remove()
+            except: pass
+        top._peak_markers = []
+
+        if len(peaks) == 0:
+            info_label.config(text="No peaks found with current threshold.", fg="orange")
+            return
+
+        # Sort peaks by intensity
+        peak_intensities = top._master_spc[peaks]
+        sorted_indices = np.argsort(peak_intensities)[::-1]
+        peaks = peaks[sorted_indices]
+
+        # Plot markers
+        for p in peaks:
+            h = top._master_spc[p]
+            marker = ax.plot(p, h, 'v', color='orange', markersize=8, picker=True, pickradius=10)[0]
+            top._peak_markers.append(marker)
+        
+        # Auto-select the strongest peak
+        p0 = peaks[0]
+        roi_start_var.set(str(max(0, p0 - 10)))
+        roi_end_var.set(str(min(255, p0 + 10)))
+        
+        info_label.config(text=f"Found {len(peaks)} peaks. Strongest at Channel {p0}. Click markers to select.", fg="green")
+        canvas.draw_idle()
+
+    def on_pick(event):
+        # When a peak marker is clicked
+        if event.artist in top._peak_markers:
+            xdata = event.artist.get_xdata()[0]
+            roi_start_var.set(str(max(0, int(xdata) - 10)))
+            roi_end_var.set(str(min(255, int(xdata) + 10)))
+            info_label.config(text=f"Selected Peak at Channel {int(xdata)}", fg="blue")
+            update_roi_lines()
+
+    # Event connection will be done after canvas initialization below
 
     def compute_master():
         nonlocal top
@@ -685,6 +745,15 @@ def _select_sgm_channel_diag(sdds, csvs, h5_header, folder_data):
             messagebox.showerror("Fit Error", f"Could not fit Gaussian: {e}")
 
     Button(master_btn_frame, text="1. Compute Master", command=compute_master, font=("Arial", 8)).pack(side=LEFT, fill=X, expand=True, padx=1)
+    
+    # Peak Sensitivity Control
+    ps_frame = Frame(master_btn_frame)
+    ps_frame.pack(side=LEFT, padx=2)
+    Label(ps_frame, text="Sens (1-100):", font=("Arial", 7)).pack(side=TOP)
+    sens_var = tk.StringVar(value="50")
+    Entry(ps_frame, textvariable=sens_var, width=4, font=("Arial", 8)).pack(side=TOP)
+
+    Button(master_btn_frame, text="1b. Find Peaks", command=find_peaks_auto, font=("Arial", 8), bg="#FFF9C4").pack(side=LEFT, fill=X, expand=True, padx=1)
     Button(master_btn_frame, text="2. Fit Gaussian", command=fit_gauss, font=("Arial", 8)).pack(side=LEFT, fill=X, expand=True, padx=1)
     Button(master_btn_frame, text="3. Save CSV", command=save_master_csv, font=("Arial", 8)).pack(side=LEFT, fill=X, expand=True, padx=1)
 
@@ -779,6 +848,9 @@ def _select_sgm_channel_diag(sdds, csvs, h5_header, folder_data):
     toolbar_frame = Frame(right_frame); toolbar_frame.pack(fill=X, side=TOP)
     top._toolbar = NavigationToolbar2Tk(canvas, toolbar_frame)
     top._toolbar.update()
+    
+    # Connect pick event for peak markers
+    canvas.mpl_connect('pick_event', on_pick)
 
     # Interactive ROI lines
     def update_roi_lines(*args):
@@ -862,6 +934,8 @@ def _select_sgm_channel_diag(sdds, csvs, h5_header, folder_data):
 
                 if n_specs > 0:
                     ax.clear()
+                    # Clear peak markers on detector change
+                    top._peak_markers = [] 
                     if is_4d:
                         avg_xrf = np.mean(data[:n_specs*256].reshape((n_specs, 256)), axis=0)
                         ax.plot(avg_xrf, 'b-')
