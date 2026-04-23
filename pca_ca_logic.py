@@ -1,6 +1,7 @@
 import numpy as np
 from scipy.cluster.vq import kmeans2
 import scipy.spatial
+from scipy.ndimage import median_filter
 
 class PCACALogic:
     """
@@ -14,16 +15,9 @@ class PCACALogic:
         """
         self.nx, self.ny, self.nz = data_3d.shape
         self.energies = energies
-        # Flattened version: (n_pixels, n_energies)
-        self.data_flat = np.reshape(data_3d, (self.nx * self.ny, self.nz))
+        self.data_raw = data_3d.copy()
         
-        # Spectral normalization (unit norm per pixel)
-        self.norms = np.linalg.norm(self.data_flat, axis=1)
-        # Avoid division by zero
-        self.norms[self.norms == 0] = 1e-10
-        self.data_normalized = self.data_flat / self.norms[:, np.newaxis]
-        
-        # Results storage
+        # Internal state
         self.eigenvals = None
         self.eigenvecs = None
         self.eigenimages = None
@@ -32,24 +26,44 @@ class PCACALogic:
         
         self.cluster_map = None
         self.cluster_spectra = None
+        self.cluster_sizes = None
         self.clusters_calculated = False
 
-    def calculate_pca(self, use_normalization=True, mean_center=True):
+    def calculate_pca(self, use_normalization=True, mean_center=True, use_sqrt=False, smooth_spatial=False):
         """
-        Calculates PCA using the covariance matrix.
+        Calculates PCA using the covariance matrix with optional preprocessing.
         """
-        data = self.data_normalized if use_normalization else self.data_flat
+        # 1. Start with raw data
+        working_data = self.data_raw.copy()
         
-        # Mean centering
+        # 2. XRF Poisson Scaling (Square Root)
+        if use_sqrt:
+            # Shift positive if needed, but OD/Counts usually are
+            working_data = np.sqrt(np.maximum(working_data, 0))
+            
+        # 3. Spatial Smoothing (Median Filter 3x3)
+        if smooth_spatial:
+            for i in range(self.nz):
+                working_data[:, :, i] = median_filter(working_data[:, :, i], size=3)
+        
+        # 4. Flatten
+        data_flat = np.reshape(working_data, (self.nx * self.ny, self.nz))
+        
+        # 5. Spectral Normalization (Unit Norm per pixel)
+        if use_normalization:
+            norms = np.linalg.norm(data_flat, axis=1)
+            norms[norms == 0] = 1e-10
+            data_flat = data_flat / norms[:, np.newaxis]
+            
+        # 6. Mean centering
         if mean_center:
-            self.mean_spectrum = np.mean(data, axis=0)
-            data_proc = data - self.mean_spectrum
+            self.mean_spectrum = np.mean(data_flat, axis=0)
+            data_proc = data_flat - self.mean_spectrum
         else:
             self.mean_spectrum = np.zeros(self.nz)
-            data_proc = data
+            data_proc = data_flat
             
         # Covariance matrix (unscaled)
-        # Weight by n-1 for proper variance scaling
         cov = np.dot(data_proc.T, data_proc) / max(1, (data_proc.shape[0] - 1))
         
         # Eigen decomposition
@@ -61,20 +75,16 @@ class PCACALogic:
         self.eigenvecs = evecs[:, idx]
         
         # Calculate Eigenimages by projecting data onto eigenvectors
-        # Use processed (potentially centered) data
         eigenimages_flat = np.dot(data_proc, self.eigenvecs)
         self.eigenimages = np.reshape(eigenimages_flat, (self.nx, self.ny, self.nz))
         
         # Variance ratio
         total_var = np.sum(self.eigenvals)
-        if total_var > 0:
-            self.variance_ratios = self.eigenvals / total_var
-        else:
-            self.variance_ratios = np.zeros_like(self.eigenvals)
+        self.variance_ratios = self.eigenvals / total_var if total_var > 0 else np.zeros_like(self.eigenvals)
             
         return self.eigenvals, self.variance_ratios
 
-    def calculate_clusters(self, n_clusters, n_components=5, use_weighting=True, gamma=0.0):
+    def calculate_clusters(self, n_clusters, n_components=5, use_weighting=True, gamma=0.0, smooth_spatial=False):
         """
         Performs K-means clustering on a subset of PCA components.
         
@@ -92,7 +102,13 @@ class PCACALogic:
         # Extract components and apply weighting
         od_reduced = np.zeros((npixels, nc))
         for i in range(nc):
-            eimage = np.reshape(self.eigenimages[:, :, i], (npixels,))
+            eimage_2d = self.eigenimages[:, :, i]
+            
+            # Additional smoothing on the component map itself for cluster coherence
+            if smooth_spatial:
+                eimage_2d = median_filter(eimage_2d, size=3)
+                
+            eimage = np.reshape(eimage_2d, (npixels,))
             
             if use_weighting and self.eigenvals[0] > 0 and self.eigenvals[i] > 0:
                 # Mantis weighting: subtract DC and scale by eigenvalue ratio
@@ -108,15 +124,17 @@ class PCACALogic:
         # Reshape labels to map
         self.cluster_map = np.reshape(label_indices, (self.nx, self.ny))
         
-        # Calculate cluster average spectra (from original flattened data)
+        # Calculate cluster average spectra (from original RAW data)
         self.cluster_spectra = np.zeros((n_clusters, self.nz))
         self.cluster_sizes = np.zeros(n_clusters, dtype=int)
+        
+        data_flat_raw = np.reshape(self.data_raw, (npixels, self.nz))
         
         for i in range(n_clusters):
             mask = (label_indices == i)
             self.cluster_sizes[i] = np.sum(mask)
             if self.cluster_sizes[i] > 0:
-                self.cluster_spectra[i, :] = np.mean(self.data_flat[mask, :], axis=0)
+                self.cluster_spectra[i, :] = np.mean(data_flat_raw[mask, :], axis=0)
         
         # Sort clusters by size (descending) like Mantis
         sort_idx = np.argsort(self.cluster_sizes)[::-1]

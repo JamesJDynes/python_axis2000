@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.colors import ListedColormap
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 from pca_ca_logic import PCACALogic
 from spc_save import spc_save
 from img_save import img_save
@@ -41,6 +42,17 @@ class PCACADialog(tk.Toplevel):
         self.energies = stack_data.get('z', np.arange(self.d.shape[2]))
         self.data_label = stack_data.get('dl', 'Stack Data')  # e.g. "36a [OD]"
         
+        # Spatial axes for plotting
+        self.x_axis = stack_data.get('x')
+        self.y_axis = stack_data.get('y')
+        self.xl = stack_data.get('xl', 'X')
+        self.yl = stack_data.get('yl', 'Y')
+        
+        self.extent = None
+        if self.x_axis is not None and self.y_axis is not None:
+            if len(self.x_axis) > 1 and len(self.y_axis) > 1:
+                self.extent = [self.x_axis[0], self.x_axis[-1], self.y_axis[0], self.y_axis[-1]]
+        
         # Print data range for diagnostics
         print(f"PCA/CA: data shape={self.d.shape}, min={self.d.min():.4f}, max={self.d.max():.4f}, mean={self.d.mean():.4f}")
         print(f"PCA/CA: data label='{self.data_label}'")
@@ -53,6 +65,8 @@ class PCACADialog(tk.Toplevel):
         self.current_pc = 1
         self.use_norm = tk.BooleanVar(value=not self.is_od_data) # Default OFF for OD
         self.use_centering = tk.BooleanVar(value=True)
+        self.use_sqrt = tk.BooleanVar(value=False)
+        self.use_smooth = tk.BooleanVar(value=False)
         self.n_clusters = tk.IntVar(value=5)
         self.n_pca_for_cluster = tk.IntVar(value=5)
         self.use_weighting = tk.BooleanVar(value=True)
@@ -94,6 +108,10 @@ class PCACADialog(tk.Toplevel):
         
         tk.Checkbutton(side_frame, text="PCA Mean-Centering", variable=self.use_centering).pack(anchor='w', pady=5)
         tk.Label(side_frame, text="(subtract mean spectrum)", font=("Arial", 8, "italic")).pack(anchor='w', pady=(0, 5))
+
+        tk.Label(side_frame, text="XRF Preprocessing:", font=("Arial", 10, "bold")).pack(anchor='w', pady=(10, 5))
+        tk.Checkbutton(side_frame, text="Poisson Scaling (√)", variable=self.use_sqrt).pack(anchor='w', pady=2)
+        tk.Checkbutton(side_frame, text="Spatial Denoising", variable=self.use_smooth).pack(anchor='w', pady=2)
         
         tk.Label(side_frame, text="Select Component:").pack(pady=(10, 0))
         self.pc_slider = tk.Scale(side_frame, from_=1, to=self.d.shape[2], orient=tk.HORIZONTAL, command=self.on_pc_change)
@@ -179,7 +197,9 @@ class PCACADialog(tk.Toplevel):
         try:
             evals, var_ratios = self.logic.calculate_pca(
                 use_normalization=self.use_norm.get(),
-                mean_center=self.use_centering.get()
+                mean_center=self.use_centering.get(),
+                use_sqrt=self.use_sqrt.get(),
+                smooth_spatial=self.use_smooth.get()
             )
             self.update_scree_plot()
             
@@ -200,8 +220,12 @@ class PCACADialog(tk.Toplevel):
         # Update Eigenimage
         self.ax_eigenimg.clear()
         img = self.logic.eigenimages[:, :, idx]
-        self.ax_eigenimg.imshow(img.T, origin='lower', aspect='equal', cmap='RdBu_r')
+        self.ax_eigenimg.imshow(img.T, origin='lower', aspect='equal', cmap='RdBu_r', extent=self.extent)
         self.ax_eigenimg.set_title(f"Eigenimage - PC {self.current_pc}")
+        if self.extent:
+            self.ax_eigenimg.set_xlabel(self.xl, fontsize=9)
+            self.ax_eigenimg.set_ylabel(self.yl, fontsize=9)
+            self._add_scale_bar(self.ax_eigenimg)
         self.canvas_eigenimg.draw()
         
         # Update Eigenvector
@@ -327,18 +351,13 @@ class PCACADialog(tk.Toplevel):
             npc = self.n_pca_for_cluster.get()
             wg = self.use_weighting.get()
             gm = self.gamma.get()
-            clmap, clspec = self.logic.calculate_clusters(nc, n_components=npc, use_weighting=wg, gamma=gm)
+            sm = self.use_smooth.get()
+            clmap, clspec = self.logic.calculate_clusters(nc, n_components=npc, use_weighting=wg, gamma=gm, smooth_spatial=sm)
             
-            # Update Cluster Map
-            self.ax_clmap.clear()
-            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='equal', cmap=CLUSTER_CMAP, vmin=0, vmax=len(IDL_COLORS)-1)
-            self.ax_clmap.set_title(f"Cluster Map ({nc} clusters)")
-            
-            # Update slider range
+            # Initial display: Combined Map (mode 0)
             self.cluster_slider.config(to=nc)
-            self.cluster_slider.set(0) # Default to combined
-            
-            self.canvas_clmap.draw()
+            self.cluster_slider.set(0) 
+            self.on_cluster_display_change(0)
             
             self.update_spectra_plot(0)
             
@@ -356,7 +375,8 @@ class PCACADialog(tk.Toplevel):
         
         if mode == 0:
             # Combined View
-            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='equal', cmap=CLUSTER_CMAP, vmin=0, vmax=len(IDL_COLORS)-1)
+            self.ax_clmap.imshow(clmap.T, origin='lower', aspect='equal', cmap=CLUSTER_CMAP, 
+                                 vmin=0, vmax=len(IDL_COLORS)-1, extent=self.extent)
             self.ax_clmap.set_title(f"Combined Cluster Map ({nc} clusters)")
         else:
             # Individual Cluster View (Binary mask in cluster's color)
@@ -371,8 +391,13 @@ class PCACADialog(tk.Toplevel):
             from matplotlib.colors import LinearSegmentedColormap
             custom_cmap = LinearSegmentedColormap.from_list("custom", ["#FFFFFF", color], N=2)
             
-            self.ax_clmap.imshow(mask.T, origin='lower', aspect='equal', cmap=custom_cmap)
+            self.ax_clmap.imshow(mask.T, origin='lower', aspect='equal', cmap=custom_cmap, extent=self.extent)
             self.ax_clmap.set_title(f"Cluster {mode} Map ({pct:.1f}% pixels)")
+        
+        if self.extent:
+            self.ax_clmap.set_xlabel(self.xl, fontsize=9)
+            self.ax_clmap.set_ylabel(self.yl, fontsize=9)
+            self._add_scale_bar(self.ax_clmap)
             
         self.canvas_clmap.draw()
         
@@ -554,3 +579,43 @@ class PCACADialog(tk.Toplevel):
                 n_saved += 1
 
         messagebox.showinfo("Saved", f"Saved {n_saved} cluster PNGs to:\n{os.path.dirname(base_path)}")
+
+    def _add_scale_bar(self, ax):
+        """Helper to add a standard scale bar to an axes based on self.extent."""
+        if not self.extent: return
+        
+        x_range = abs(self.extent[1] - self.extent[0])
+        xl_str = self.xl.lower()
+        
+        units = "pixels"
+        if "um" in xl_str: units = "um"
+        elif "nm" in xl_str: units = "nm"
+        elif "mm" in xl_str: units = "mm"
+        elif x_range < 1000 and x_range > 0: units = "um" # Guessing for STXM
+        
+        if x_range > 0:
+            target_len = x_range * 0.2
+            order = 10 ** np.floor(np.log10(target_len))
+            norm_len = target_len / order
+            if norm_len < 1.5: bar_len = 1 * order
+            elif norm_len < 3.5: bar_len = 2 * order
+            elif norm_len < 7.5: bar_len = 5 * order
+            else: bar_len = 10 * order
+            
+            # y-range for scale bar height
+            y_range = abs(self.extent[3] - self.extent[2])
+            
+            scalebar = AnchoredSizeBar(ax.transData,
+                                       bar_len, 
+                                       f"{bar_len:.4g} {units}", 
+                                       loc='lower right', 
+                                       pad=0.5,
+                                       borderpad=0.5,
+                                       color='black',
+                                       frameon=True,
+                                       size_vertical=y_range * 0.015,
+                                       fontproperties={'weight': 'bold', 'size': 10})
+            
+            scalebar.patch.set_facecolor('white')
+            scalebar.patch.set_alpha(0.7)
+            ax.add_artist(scalebar)

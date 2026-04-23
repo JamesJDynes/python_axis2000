@@ -72,6 +72,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['option_vars']['Axes'] = tk.BooleanVar(value=True)
         AXIS_STATE['option_vars']['Symbols'] = tk.BooleanVar(value=False)
         AXIS_STATE['option_vars']['ScaleBar'] = tk.BooleanVar(value=True)
+        AXIS_STATE['option_vars']['Equal'] = tk.BooleanVar(value=True)
         
         callbacks = {
             'exit': self.master.quit,
@@ -91,7 +92,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         self.dialog = AxisDialog(self.master, app_callbacks=callbacks, option_vars=AXIS_STATE['option_vars'])
         self.dialog.pack(fill=tk.BOTH, expand=True)
         self._register_dialog_widgets()
-
+        
         # Bind slider event
         self.dialog.stack_slider.config(command=self._on_stack_slider_change)
 
@@ -248,30 +249,69 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
                             log(f"Saved original stack to {save_path}")
                         except Exception as e:
                             log(f"Error saving header: {e}")
+                        
+                        # Store path for display
+                        data['path'] = save_path
 
                 launch_stack_process(data, self.master)
                 stack_data = data['d']
                 avg_map = np.mean(stack_data, axis=2)
-                display_data = {'t': '2d', 'd': avg_map, 'x': data['x'], 'y': data['y'], 'xl': data['xl'], 'yl': data['yl'], 'dl': f"{data['dl']} (Avg)"}
+                
+                # Protocol Singularity: Geometric Truth Injection
+                # Convert coordinates to numpy to ensure PlotBuf can read them cleanly
+                x_coords = np.array(data.get('x', np.arange(stack_data.shape[0])))
+                y_coords = np.array(data.get('y', np.arange(stack_data.shape[1])))
+                
+                lx = abs(x_coords[-1] - x_coords[0]) if len(x_coords) > 1 else 1.0
+                ly = abs(y_coords[-1] - y_coords[0]) if len(y_coords) > 1 else 1.0
+                physical_aspect = lx / ly if ly > 0 else 1.0
+                
+                display_data = {
+                    't': '2d', 'd': avg_map, 
+                    'x': x_coords, 'y': y_coords, 
+                    'xl': data.get('xl', 'X'), 'yl': data.get('yl', 'Y'), 
+                    'dl': f"{data['dl']} (Avg)",
+                    'force_aspect': physical_aspect # Immutable geometric tag
+                }
+                nz = data['d'].shape[2]
+                
                 AXIS_STATE['Data'][cur_buf] = display_data
                 AXIS_STATE['Label'][cur_buf] = f" {cur_buf}  {display_data['dl']}"
-                nz = data['d'].shape[2]
+                
+                # Store the stack with its aspect tag
+                data['force_aspect'] = physical_aspect
+                AXIS_STATE['Stack'] = data
+                
                 slider = AXIS_STATE.get('stack_slider')
                 if slider:
                     slider.config(state='normal', from_=0, to=nz-1)
-                    slider.set(0)
             else:
                 AXIS_STATE['Data'][cur_buf] = data
                 AXIS_STATE['Label'][cur_buf] = f" {cur_buf}  {data.get('dl', 'Data')}"
                 log(f"Loaded data into Buffer {cur_buf}")
                 slider = AXIS_STATE.get('stack_slider')
                 if slider: slider.config(state='disabled')
+            
+            # Protocol Armageddon: The Global Centered Refresh 
+            # 1. Update working buffer (0) from source data
             self._update_working_buffer(cur_buf)
             self._update_buffer_labels()
-            self._update_thumbnails()
-            AXIS_STATE['Xrng'], AXIS_STATE['Yrng'] = [0.0, 0.0], [0.0, 0.0]
-            AXIS_STATE['scalebar_pos'] = None
-            PlotBuf(cur_buf)
+            
+            # 2. Trigger main plot refresh FIRST to lock in centered geometry
+            # We specifically avoid calling _update_thumbnails here to prevent 
+            # thumbnail rendering from bleeding into the main canvas state.
+            self.master.update_idletasks()
+            self.handle_destination_selection(cur_buf)
+            
+            # 3. Queue secondary visual components with sufficient delay
+            self.master.after(200, self._update_thumbnails)
+            
+            # If it was a stack, move slider to 0 (which triggers _display_stack_slice)
+            if isinstance(data, dict) and data.get('t') == '3d':
+                # We use a longer delay for the slider to ensure the initial Averaged Map
+                # is perfectly centered before the first slice overwrites it.
+                self.master.after(400, lambda: self.dialog.stack_slider.set(0))
+            
             self._update_zoom_fields()
         elif isinstance(data, str) and data.endswith('.ncb'):
             stack_process(data)
@@ -292,18 +332,35 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         stack = AXIS_STATE.get('Stack')
         if not stack: return
         cur_buf = AXIS_STATE['CurBuf']
-        if cur_buf == 0: cur_buf = 1 
+        # Ultimate Hammer v2.0 Sync: 
+        # Always update both Buffer 0 and Buffer 1 to keep them as identical twins
         slice_data = stack['d'][:, :, idx]
         z_val = stack['z'][idx]
         z_unit = stack.get('zl', '').split('(')[-1].strip(')')
-        display_data = {'t': '2d', 'd': slice_data, 'x': stack['x'], 'y': stack['y'], 'xl': stack['xl'], 'yl': stack['yl'], 'dl': f"{stack['dl']} (E={z_val:.2f} {z_unit})"}
-        AXIS_STATE['Data'][cur_buf] = display_data
-        AXIS_STATE['Label'][cur_buf] = f" {cur_buf}  {display_data['dl']}"
+        
+        # Explicit coordinate cast for consistent plotting
+        x_coords = np.array(stack.get('x', np.arange(slice_data.shape[0])))
+        y_coords = np.array(stack.get('y', np.arange(slice_data.shape[1])))
+        
+        display_data = {
+            't': '2d', 'd': slice_data, 
+            'x': x_coords, 'y': y_coords, 
+            'xl': stack.get('xl', 'X'), 'yl': stack.get('yl', 'Y'), 
+            'dl': f"{stack['dl']} (E={z_val:.2f} {z_unit})",
+            'force_aspect': stack.get('force_aspect') # Pass along the geometric tag
+        }
+        
+        # Update BOTH 0 and 1
+        for b in [0, 1]:
+            AXIS_STATE['Data'][b] = copy.deepcopy(display_data)
+            AXIS_STATE['Label'][b] = f" {b}  {display_data['dl']}"
+        
         label_widget = AXIS_STATE.get('stack_label')
         if label_widget:
             label_widget.config(text=f"Idx: {idx} E={z_val:.2f}")
-        self._update_working_buffer(cur_buf)
-        PlotBuf(cur_buf)
+        
+        self._update_buffer_labels()
+        PlotBuf(cur_buf) # Plot whichever one is currently selected
         self._update_zoom_fields()
 
     def _save_data_axb(self):
@@ -340,8 +397,8 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         if not AXIS_STATE.get('copy_flag'):
              # Clear overplot when switching buffers normally
              if 'overplot_list' in AXIS_STATE:
-                 del AXIS_STATE['overplot_list']
-                 
+                  del AXIS_STATE['overplot_list']
+                  
         if AXIS_STATE.get('copy_flag'):
             source_buf = AXIS_STATE['CurBuf']
             source_data = AXIS_STATE['Data'][source_buf]

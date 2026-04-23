@@ -12,6 +12,7 @@ from spc_load import spc_load
 from axb_load import axb_load
 from plotbuf import PlotBuf
 from axb_save import axb_save
+from axis_log import log
 import os
 import re
 from scipy.ndimage import zoom
@@ -73,6 +74,230 @@ class StackProcessDialog(tk.Toplevel):
         self._z_axis_local = value
         self.stack_data['z'] = value
 
+
+    def add_constant(self):
+        val = simpledialog.askfloat("Add Constant", "Enter value to add to stack:")
+        if val is not None:
+            self.d += val
+            self.stack_data['d'] = self.d
+            self.apply_math_to_spectra('add', val)
+            self.update_display()
+            log(f"Added {val} to stack.")
+
+    def subtract_constant(self):
+        val = simpledialog.askfloat("Subtract Constant", "Enter value to subtract from stack:")
+        if val is not None:
+            self.d -= val
+            self.stack_data['d'] = self.d
+            self.apply_math_to_spectra('sub', val)
+            self.update_display()
+            log(f"Subtracted {val} from stack.")
+
+    def multiply_constant(self):
+        val = simpledialog.askfloat("Multiply by Constant", "Enter value to multiply stack by:")
+        if val is not None:
+            self.d *= val
+            self.stack_data['d'] = self.d
+            self.apply_math_to_spectra('mul', val)
+            self.update_display()
+            log(f"Multiplied stack by {val}.")
+
+    def divide_constant(self):
+        val = simpledialog.askfloat("Divide by Constant", "Enter value to divide stack by:")
+        if val is not None:
+            if val == 0:
+                messagebox.showerror("Error", "Division by zero!")
+                return
+            self.d /= val
+            self.stack_data['d'] = self.d
+            self.apply_math_to_spectra('div', val)
+            self.update_display()
+            log(f"Divided stack by {val}.")
+
+    def apply_spectrum_op(self, op):
+        """Load a spectrum from file, weight it, and apply it to the stack Z-axis."""
+        filename = filedialog.askopenfilename(
+            title=f"{op.capitalize()} Spectrum file",
+            initialdir=os.path.dirname(self.stack_data.get('path', os.getcwd())),
+            filetypes=[("AXIS Spectrum", "*.txt"), ("All files", "*.*")]
+        )
+        if not filename: return
+        
+        # Load spectrum
+        spc = spc_load(filename=filename)
+        if not spc or spc.get('t') != '1d':
+            messagebox.showerror("Error", "Selected file is not a valid 1D spectrum.")
+            return
+            
+        weight = simpledialog.askfloat("Weight", "Enter 'weight by' value:", initialvalue=1.0)
+        if weight is None: return
+        
+        # Prepare weighted spectrum 
+        x_spc = spc['x']
+        y_spc = spc['d'] * weight
+        
+        # Interpolate onto stack's energy axis
+        z_stack = self.z_axis
+        y_interp = np.interp(z_stack, x_spc, y_spc)
+        
+        # Broadcast to stack (nx, ny, nz) -> (1, 1, nz)
+        y_broadcast = y_interp.reshape((1, 1, -1))
+        
+        # Apply to data
+        if op == 'add':
+            self.d += y_broadcast
+        elif op == 'sub':
+            self.d -= y_broadcast
+        elif op == 'mul':
+            self.d *= y_broadcast
+        elif op == 'div':
+            if np.any(y_interp == 0):
+                messagebox.showwarning("Warning", "Interpolated spectrum contains zeros. Division may cause NaNs.")
+            with np.errstate(divide='ignore', invalid='ignore'):
+                self.d /= y_broadcast
+            self.d = np.nan_to_num(self.d) # Clean up potential NaNs/Infs
+            
+        self.stack_data['d'] = self.d
+        
+        # Update current spectra display objects
+        if self.spectrum_I is not None:
+            if op == 'add': self.spectrum_I['data'] += y_interp
+            elif op == 'sub': self.spectrum_I['data'] -= y_interp
+            elif op == 'mul': self.spectrum_I['data'] *= y_interp
+            elif op == 'div': 
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    self.spectrum_I['data'] /= y_interp
+                self.spectrum_I['data'] = np.nan_to_num(self.spectrum_I['data'])
+                
+        # Sync I0 if it was extracted from the stack
+        if self.spectrum_I0 is not None and self.spectrum_I0.get('source') == 'stack':
+            # We apply the SAME operation to I0 as it resides in the same space
+             if op == 'add': self.spectrum_I0['data'] += y_interp
+             elif op == 'sub': self.spectrum_I0['data'] -= y_interp
+             elif op == 'mul': self.spectrum_I0['data'] *= y_interp
+             elif op == 'div':
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    self.spectrum_I0['data'] /= y_interp
+                self.spectrum_I0['data'] = np.nan_to_num(self.spectrum_I0['data'])
+
+        self.update_display()
+        log(f"Applied Spectrum {op} with weight {weight}")
+
+    def apply_image_op(self, op):
+        """Load an image from file, weight it, and apply it to every slice of the stack."""
+        filename = filedialog.askopenfilename(
+            title=f"{op.capitalize()} Image file",
+            initialdir=os.path.dirname(self.stack_data.get('path', os.getcwd())),
+            filetypes=[("AXIS Image", "*.axb"), ("All files", "*.*")]
+        )
+        if not filename: return
+        
+        # Load image
+        from axb_load import axb_load
+        img = axb_load(filename=filename)
+        if not img or img.get('t') != '2d':
+            messagebox.showerror("Error", "Selected file is not a valid 2D image.")
+            return
+            
+        weight = simpledialog.askfloat("Weight", "Enter 'weight by' value:", initialvalue=1.0)
+        if weight is None: return
+        
+        # Prepare weighted image
+        y_img = img['d'] * weight
+        
+        if y_img.shape != (self.nx, self.ny):
+            messagebox.showerror("Error", f"Image dimensions {y_img.shape} do not match stack {self.nx}x{self.ny}.")
+            return
+            
+        # Determine the math value to apply to the extracted spectrum plot
+        # We use the average of the selection in the processed image
+        selection_val = 0.0
+        if hasattr(self, 'current_selection') and self.current_selection:
+            sel = self.current_selection
+            try:
+                if sel['type'] == 'pixel':
+                    ix, iy = sel['coords']
+                    selection_val = y_img[ix, iy]
+                elif sel['type'] == 'roi':
+                    x1, x2, y1, y2 = sel['coords']
+                    selection_val = np.mean(y_img[x1:x2+1, y1:y2+1])
+                elif sel['type'] == 'mask' and 'data' in sel:
+                    selection_val = np.mean(y_img[sel['data']])
+            except Exception as e:
+                log(f"Warning: Could not calculate selection average for spectrum update: {e}")
+        
+        # Broadcast to stack (nx, ny, 1)
+        y_broadcast = y_img.reshape((self.nx, self.ny, 1))
+        
+        # Apply to stack data
+        if op == 'add':
+            self.d += y_broadcast
+        elif op == 'sub':
+            self.d -= y_broadcast
+        elif op == 'mul':
+            self.d *= y_broadcast
+        elif op == 'div':
+            if np.any(y_img == 0):
+                messagebox.showwarning("Warning", "Image contains zeros. Division may cause NaNs.")
+            with np.errstate(divide='ignore', invalid='ignore'):
+                self.d /= y_broadcast
+            self.d = np.nan_to_num(self.d)
+            
+        self.stack_data['d'] = self.d
+        
+        self.re_extract_active_spectra()
+        self.update_display()
+        log(f"Applied Image {op} with weight {weight}")
+
+    def apply_math_to_spectra(self, op, val):
+        """Apply the same mathematical operation to currently displayed spectra."""
+        if self.spectrum_I is not None:
+            if op == 'add': self.spectrum_I['data'] += val
+            elif op == 'sub': self.spectrum_I['data'] -= val
+            elif op == 'mul': self.spectrum_I['data'] *= val
+            elif op == 'div' and val != 0: self.spectrum_I['data'] /= val
+            
+        if self.spectrum_I0 is not None and self.spectrum_I0.get('source') == 'stack':
+            if op == 'add': self.spectrum_I0['data'] += val
+            elif op == 'sub': self.spectrum_I0['data'] -= val
+            elif op == 'mul': self.spectrum_I0['data'] *= val
+            elif op == 'div' and val != 0: self.spectrum_I0['data'] /= val
+
+    def get_spectrum_from_info(self, info):
+        """Re-extracts a spectrum from the stack based on stored selection info."""
+        if not info: return None
+        try:
+            if info['type'] == 'pixel':
+                x, y = info['coords']
+                return self.d[x, y, :]
+            elif info['type'] == 'roi':
+                verts = info['coords']
+                idx_verts = [self.get_indices(vx, vy) for vx, vy in verts]
+                path = Path(idx_verts)
+                gx, gy = np.meshgrid(np.arange(self.nx), np.arange(self.ny), indexing='ij')
+                points = np.vstack((gx.flatten(), gy.flatten())).T
+                mask = path.contains_points(points).reshape((self.nx, self.ny))
+                if not np.any(mask): return None
+                return np.mean(self.d[mask, :], axis=0)
+            elif info['type'] == 'mask':
+                mask = info['data']
+                return np.mean(self.d[mask, :], axis=0)
+        except:
+            return None
+        return None
+
+    def re_extract_active_spectra(self):
+        """Triggers a full re-extraction of currently plotted spectra to sync with modified stack data."""
+        if self.spectrum_I and hasattr(self, 'selection_I_info'):
+            new_data = self.get_spectrum_from_info(self.selection_I_info)
+            if new_data is not None:
+                self.spectrum_I['data'] = new_data.copy()
+        
+        if self.spectrum_I0 and self.spectrum_I0.get('source') == 'stack' and hasattr(self, 'selection_I0_info'):
+            new_data = self.get_spectrum_from_info(self.selection_I0_info)
+            if new_data is not None:
+                self.spectrum_I0['data'] = new_data.copy()
+
     def create_widgets(self):
         # Main layout: Top (Image + Controls), Bottom (Spectrum)
         main_frame = tk.Frame(self)
@@ -86,20 +311,27 @@ class StackProcessDialog(tk.Toplevel):
         img_frame = tk.Frame(top_frame)
         img_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         
-        # Display File Name
-        file_name = self.stack_data.get('dl', 'Unknown File')
-        self.lbl_file_img = tk.Label(img_frame, text=file_name, font=("Arial", 10, "bold"), fg="#333333")
+        # Display File Name and Folder
+        full_path = self.stack_data.get('path', '')
+        if full_path:
+            dir_name = os.path.dirname(full_path)
+            base_name = os.path.basename(full_path)
+            header_text = f"Folder: {dir_name}\nFile: {base_name}"
+        else:
+            header_text = self.stack_data.get('dl', 'Unknown data')
+            
+        self.lbl_file_img = tk.Label(img_frame, text=header_text, font=("Arial", 8), fg="#333333", justify=tk.CENTER)
         self.lbl_file_img.pack(side=tk.TOP, pady=0, anchor='center')
         
         # Reduced figure height for vertical compaction
-        self.fig_img = plt.Figure(figsize=(5, 2.1))
+        self.fig_img = plt.Figure(figsize=(5, 1.8))
         self.ax_img = self.fig_img.add_subplot(111)
         self.canvas_img = FigureCanvasTkAgg(self.fig_img, master=img_frame)
         self.canvas_img.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         
         # --- Top Right: Controls ---
         ctrl_frame = tk.Frame(top_frame, width=200)
-        ctrl_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5, pady=5)
+        ctrl_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5, pady=2)
         
         # Info
         self.lbl_info = tk.Label(ctrl_frame, text=f"Stack: {self.nx}x{self.ny}x{self.nz}", font=("Arial", 8))
@@ -131,9 +363,38 @@ class StackProcessDialog(tk.Toplevel):
         tk.Button(row1b, text="Flip V", command=self.flip_v, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         tk.Button(row1b, text="Flip H", command=self.flip_h, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         tk.Button(row1b, text="Energy Cal", command=self.set_energy_axis, width=10, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        # Process section
+        tk.Label(ctrl_frame, text="Process Data:", font=("Arial", 8, "bold")).pack(pady=(2, 0))
+        process_btn = tk.Menubutton(ctrl_frame, text="Operations ▼", relief=tk.RAISED, bg="#e1f5fe", font=("Arial", 8, "bold"))
+        process_btn.pack(fill=tk.X, pady=(1, 2))
+        
+        process_submenu = tk.Menu(process_btn, tearoff=0)
+        process_btn["menu"] = process_submenu
+        
+        # Constant Operations
+        process_submenu.add_command(label="Add Constant", command=self.add_constant)
+        process_submenu.add_command(label="Subtract Constant", command=self.subtract_constant)
+        process_submenu.add_command(label="Multiply by Constant", command=self.multiply_constant)
+        process_submenu.add_command(label="Divide by Constant", command=self.divide_constant)
+        
+        process_submenu.add_separator()
+        
+        # Spectrum Operations
+        process_submenu.add_command(label="Add Spectrum (File)", command=lambda: self.apply_spectrum_op('add'))
+        process_submenu.add_command(label="Subtract Spectrum (File)", command=lambda: self.apply_spectrum_op('sub'))
+        process_submenu.add_command(label="Multiply by Spectrum (File)", command=lambda: self.apply_spectrum_op('mul'))
+        process_submenu.add_command(label="Divide by Spectrum (File)", command=lambda: self.apply_spectrum_op('div'))
+        
+        process_submenu.add_separator()
+        
+        # Image Operations
+        process_submenu.add_command(label="Add Image (File)", command=lambda: self.apply_image_op('add'))
+        process_submenu.add_command(label="Subtract Image (File)", command=lambda: self.apply_image_op('sub'))
+        process_submenu.add_command(label="Multiply by Image (File)", command=lambda: self.apply_image_op('mul'))
+        process_submenu.add_command(label="Divide by Image (File)", command=lambda: self.apply_image_op('div'))
         
         # --- Analysis Tools ---
-        tk.Label(ctrl_frame, text="Spectrum Extraction:", font=("Arial", 9, "bold")).pack(pady=(5, 2))
+        tk.Label(ctrl_frame, text="Spectrum Extraction:", font=("Arial", 8, "bold")).pack(pady=(2, 1))
         
         # Selection Target (I vs I0)
         mode_frame = tk.Frame(ctrl_frame)
@@ -143,8 +404,8 @@ class StackProcessDialog(tk.Toplevel):
         tk.Button(mode_frame, text="Load I0", command=self.load_I0_spectrum, font=("Arial", 8)).pack(side=tk.RIGHT)
         
         # Convert to OD Button
-        self.btn_convert_od = tk.Button(ctrl_frame, text="Convert Stack to OD", command=self.convert_stack_to_od, bg="#e6e6fa")
-        self.btn_convert_od.pack(fill=tk.X, pady=5)
+        self.btn_convert_od = tk.Button(ctrl_frame, text="Convert Stack to OD", command=self.convert_stack_to_od, bg="#e6e6fa", font=("Arial", 8))
+        self.btn_convert_od.pack(fill=tk.X, pady=2)
         
         # Selection Mode (Toggles)
         row3 = tk.Frame(ctrl_frame)
@@ -226,11 +487,10 @@ class StackProcessDialog(tk.Toplevel):
         self.btn_save_all_axb = tk.Button(row7, text="Save All AXB", command=self.save_all_images_axb, width=15, bg="#d1f2eb", font=("Arial", 7))
         self.btn_save_all_axb.pack(side=tk.LEFT, padx=1)
 
-        # --- Bottom Frame: Spectrum Display ---
         spec_frame = tk.Frame(main_frame)
         spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
         
-        self.fig_spec = plt.Figure(figsize=(5, 1.7)) # Reduced height
+        self.fig_spec = plt.Figure(figsize=(5, 1.2)) # Reduced height
         self.ax_spec = self.fig_spec.add_subplot(111)
         self.canvas_spec = FigureCanvasTkAgg(self.fig_spec, master=spec_frame)
         self.canvas_spec.get_tk_widget().pack(fill=tk.BOTH, expand=True)
@@ -656,9 +916,11 @@ class StackProcessDialog(tk.Toplevel):
         if event.inaxes != self.ax_img: return
         if self.roi_mode or self.zoom_mode: return 
         
-        x_idx, y_idx = self.get_indices(event.xdata, event.ydata)
-        
         if 0 <= x_idx < self.nx and 0 <= y_idx < self.ny:
+            self.selection_I_info = {'type': 'pixel', 'coords': (x_idx, y_idx)}
+            if self.selection_target.get() == 'I0':
+                self.selection_I0_info = {'type': 'pixel', 'coords': (x_idx, y_idx)}
+            
             spectrum = self.d[x_idx, y_idx, :]
             self.process_selection(spectrum, f"Pixel ({x_idx},{y_idx})")
 
@@ -684,6 +946,12 @@ class StackProcessDialog(tk.Toplevel):
             
         selected_pixels = self.d[mask, :]
         avg_spectrum = np.mean(selected_pixels, axis=0)
+        
+        # Store for re-extraction
+        info = {'type': 'roi', 'coords': verts}
+        if self.selection_target.get() == 'I': self.selection_I_info = info
+        else: self.selection_I0_info = info
+        
         self.process_selection(avg_spectrum, "ROI (Polygon)")
 
     def get_indices(self, x_phys, y_phys):
@@ -1035,6 +1303,11 @@ class StackProcessDialog(tk.Toplevel):
                 self.current_mask = mask
                 self.update_display()
                 
+                # Store for re-extraction
+                info = {'type': 'mask', 'data': mask, 'label': f"Mask: {os.path.basename(file_path)}"}
+                if self.selection_target.get() == 'I': self.selection_I_info = info
+                else: self.selection_I0_info = info
+                
                 selected_pixels = self.d[mask, :]
                 avg_spectrum = np.mean(selected_pixels, axis=0)
                 self.process_selection(avg_spectrum, f"Mask: {os.path.basename(file_path)}")
@@ -1108,11 +1381,10 @@ class StackProcessDialog(tk.Toplevel):
             d_for_pca = d_cropped
             data_label = "Intensity"
 
-        stack_to_analyze = {
-            'd': d_for_pca,
-            'z': z_cropped,
-            'dl': f"{self.stack_data.get('dl', 'Stack')} [{data_label}] (Cropped)"
-        }
+        # 2. Launch Dialogue with full metadata (x, y, z, labels)
+        stack_to_analyze = cropped.copy()
+        stack_to_analyze['d'] = d_for_pca
+        stack_to_analyze['dl'] = f"{self.stack_data.get('dl', 'Stack')} [{data_label}] (Cropped)"
 
         dialog = PCACADialog(self, stack_to_analyze)
         dialog.focus_set()

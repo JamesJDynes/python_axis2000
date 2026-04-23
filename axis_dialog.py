@@ -174,6 +174,14 @@ class AxisDialog(tk.Frame):
             command=self.callbacks.get('on_option_change')
         )
         self.scalebar_check.pack(side=tk.LEFT, padx=5)
+        
+        self.equal_check = tk.Checkbutton(
+            options_frame, 
+            text="Equal", 
+            variable=self.option_vars['Equal'],
+            command=self.callbacks.get('on_option_change')
+        )
+        self.equal_check.pack(side=tk.LEFT, padx=5)
 
         self.fig_xz = plt.Figure(figsize=(3.6, 0.75)) # Shrank height further to 0.75
         self.fig_xz.subplots_adjust(bottom=0.35) # Add space for axis labels

@@ -1329,6 +1329,9 @@ class AxisAppMixin2:
         spectra_ops_menu.add_command(label="Curve Fit (Linear Regression)", command=self._open_curve_fit)
         spectra_ops_menu.add_command(label="Modify one point", command=self._modify_one_point_start)
         spectra_ops_menu.add_command(label="Normalization", command=self._open_normalization_dialog)
+        spectra_ops_menu.add_command(label="Peak Area", command=self._open_peak_area)
+        spectra_ops_menu.add_command(label="Integrate", command=self._integrate_spectrum)
+        spectra_ops_menu.add_command(label="Differentiate", command=self._differentiate_spectrum)
         spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
         
         # Truncate Submenu
@@ -2010,3 +2013,148 @@ class AxisAppMixin2:
         """Cleanup on dialog close."""
         AXIS_STATE['image_repair_active'] = False
         if 'repair_p1' in AXIS_STATE: del AXIS_STATE['repair_p1']
+
+    # --- Peak Area (Spectra) ---
+    def _open_peak_area(self):
+        cur_buf = AXIS_STATE['CurBuf']; cur_data = AXIS_STATE['Data'][cur_buf]
+        if not cur_data or cur_data.get('t') != '1d': 
+            messagebox.showwarning("Peak Area", "Current buffer must contain a 1D spectrum."); return
+        messagebox.showinfo("Peak Area", "Drag a rectangle over the peak to calculate the area.")
+        ax = AXIS_STATE['ax_main']
+        if AXIS_STATE.get('peak_area_selector'):
+            AXIS_STATE['peak_area_selector'].set_active(False)
+        self.selector = RectangleSelector(ax, self._on_peak_area_select, useblit=True, button=[1])
+        AXIS_STATE['peak_area_selector'] = self.selector
+
+    def _on_peak_area_select(self, eclick, erelease):
+        x1, x2 = sorted([eclick.xdata, erelease.xdata])
+        cur_buf = AXIS_STATE['CurBuf']; s = AXIS_STATE['Data'][cur_buf]
+        x, d = s['x'], s['d']
+        mask = (x >= x1) & (x <= x2)
+        if not np.any(mask): 
+            messagebox.showwarning("Peak Area", "No data points in selection."); return
+        x_sel, ds = x[mask], d[mask]
+        
+        # NumPy 2.0 compatibility: np.trapz was moved to np.trapezoid
+        if hasattr(np, 'trapezoid'):
+            area_raw = np.trapezoid(ds, x_sel)
+        else:
+            area_raw = np.trapz(ds, x_sel)
+            
+        y1, y2 = ds[0], ds[-1]
+        baseline = np.linspace(y1, y2, len(x_sel))
+        
+        if hasattr(np, 'trapezoid'):
+            area_net = np.trapezoid(ds - baseline, x_sel)
+        else:
+            area_net = np.trapz(ds - baseline, x_sel)
+        messagebox.showinfo("Peak Area", f"Limits: {x1:.4f} to {x2:.4f}\n\nRaw Area: {area_raw:.6f}\nNet Area: {area_net:.6f}")
+        if AXIS_STATE.get('peak_area_selector'):
+            AXIS_STATE['peak_area_selector'].set_active(False)
+            AXIS_STATE['peak_area_selector'] = None
+
+    def _integrate_spectrum(self):
+        """Performs cumulative integration of the current 1D spectrum."""
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Integrate", "Current buffer must contain a 1D spectrum."); return
+        
+        x = data['x']; d = data['d']
+        
+        # Cumulative trapezoidal integration
+        # dx = np.diff(x)
+        # y_avg = (d[:-1] + d[1:]) / 2.0
+        # integral = np.zeros_like(d)
+        # integral[1:] = np.cumsum(y_avg * dx)
+        
+        # Scipy has a cumulative_trapezoid, but let's do it manually with numpy for version safety
+        dx = np.diff(x)
+        y_avg = (d[:-1] + d[1:]) / 2.0
+        integral_vals = np.zeros(len(d))
+        integral_vals[1:] = np.cumsum(y_avg * dx)
+        
+        new_data = copy.deepcopy(data)
+        new_data['d'] = integral_vals
+        new_data['dl'] += " (Integrated)"
+        new_data['yl'] = f"Integral of {data.get('yl', 'Intensity')}"
+        if 'source_buf' in new_data: del new_data['source_buf']
+        
+        AXIS_STATE['Data'][0] = new_data
+        AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+        AXIS_STATE['CurBuf'] = 0
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(0)
+        log(f"Integrated spectrum in Buffer {cur_buf}. Total Area: {integral_vals[-1]:.6f}")
+
+    def _differentiate_spectrum(self):
+        """Performs numerical differentiation of the current 1D spectrum."""
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Differentiate", "Current buffer must contain a 1D spectrum."); return
+        
+        x = data['x']; d = data['d']
+        if len(d) < 2: return
+        
+        # Numerical gradient dy/dx
+        try:
+            deriv = np.gradient(d, x)
+        except Exception as e:
+            messagebox.showerror("Error", f"Differentiation failed: {e}"); return
+        
+        new_data = copy.deepcopy(data)
+        new_data['d'] = deriv
+        new_data['dl'] += " (Differentiated)"
+        new_data['yl'] = f"d({data.get('yl', 'Intensity')})/dx"
+        if 'source_buf' in new_data: del new_data['source_buf']
+        
+        AXIS_STATE['Data'][0] = new_data
+        AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+        AXIS_STATE['CurBuf'] = 0
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(0)
+        log(f"Differentiated spectrum in Buffer {cur_buf}.")
+
+    # --- Image Statistics ---
+    def _stats_all(self, ignore_zeros=False):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data['t'] != '2d':
+            messagebox.showwarning("Stats", "Current buffer must be a 2D image."); return
+        img = data['d']
+        vals = img[img > 0] if ignore_zeros else img
+        avg, std = (np.mean(vals), np.std(vals)) if vals.size > 0 else (0.0, 0.0)
+        messagebox.showinfo("Image Average", f"Target: Whole Image{' (nonzero)' if ignore_zeros else ''}\n\nAverage: {avg:.6f}\nStd Dev: {std:.6f}\nPixels: {vals.size}")
+
+    def _stats_roi_start(self, ignore_zeros=False):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data['t'] != '2d':
+            messagebox.showwarning("Stats", "Current buffer must be a 2D image."); return
+        messagebox.showinfo("ROI Stats", "Select a polygon on the image.\nDouble-click to finish.")
+        ax = AXIS_STATE['ax_main']
+        if AXIS_STATE.get('stats_roi_selector'):
+            AXIS_STATE['stats_roi_selector'].disconnect_events()
+        AXIS_STATE['stats_roi_ignore_zeros'] = ignore_zeros
+        poly = PolygonSelector(ax, self._on_stats_roi_finished, useblit=True, props=dict(color='r', alpha=0.5))
+        AXIS_STATE['stats_roi_selector'] = poly
+
+    def _on_stats_roi_finished(self, verts):
+        if not verts or len(verts) < 3: return
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        img = data['d']; nx, ny = img.shape
+        # Convert physical verts to indices
+        xa, ya = data.get('x', np.arange(nx)), data.get('y', np.arange(ny))
+        def to_idx(px, py):
+            return (np.abs(xa - px)).argmin(), (np.abs(ya - py)).argmin()
+        idx_verts = [to_idx(vx, vy) for vx, vy in verts]
+        path = Path(idx_verts)
+        gx, gy = np.meshgrid(np.arange(nx), np.arange(ny), indexing='ij')
+        points = np.column_stack((gx.flatten(), gy.flatten()))
+        mask = path.contains_points(points).reshape((nx, ny))
+        vals = img[mask]
+        if AXIS_STATE.get('stats_roi_ignore_zeros'): vals = vals[vals > 0]
+        avg, std = (np.mean(vals), np.std(vals)) if vals.size > 0 else (0.0, 0.0)
+        messagebox.showinfo("ROI Average", f"Target: ROI{' (nonzero)' if AXIS_STATE.get('stats_roi_ignore_zeros') else ''}\n\nAverage: {avg:.6f}\nStd Dev: {std:.6f}\nPixels: {np.sum(mask)}")
+        if AXIS_STATE.get('stats_roi_selector'):
+            AXIS_STATE['stats_roi_selector'].disconnect_events()
+            AXIS_STATE['stats_roi_selector'] = None
