@@ -1,9 +1,9 @@
 import tkinter as tk
-from tkinter import messagebox, simpledialog, filedialog
+from tkinter import messagebox, simpledialog, filedialog, ttk
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib.widgets import RectangleSelector, PolygonSelector, Cursor
+from matplotlib.widgets import RectangleSelector, PolygonSelector, EllipseSelector, Cursor
 from matplotlib.path import Path
 import copy
 import os
@@ -972,6 +972,11 @@ class AxisAppMixin2:
     def _on_plot_click(self, event):
         if event.inaxes != AXIS_STATE.get('ax_main'): return
         if AXIS_STATE.get('zoom_mode_active'): return
+        if AXIS_STATE.get('linescan_cid'): return
+        if AXIS_STATE.get('delete_region_active'):
+            self._delete_region_handle_click(event); return
+        if AXIS_STATE.get('image_profile_active'):
+            self._image_profile_handle_click(event); return
         if AXIS_STATE.get('rectangle_selector') and AXIS_STATE['rectangle_selector'].active: return
         if AXIS_STATE.get('stats_selector') and AXIS_STATE['stats_selector'].active: return # Don't handle click if stats selector active
         
@@ -1283,10 +1288,10 @@ class AxisAppMixin2:
             messagebox.showwarning("Transform", "Current buffer must contain a 2D image.")
 
     def _create_menus(self):
-        file_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="File", menu=file_menu)
+        # 1. Read Menu
+        read_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Read", menu=read_menu)
         
-        # promoted Read menu to top-level
-        read_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Read", menu=read_menu)
         read_images_menu = tk.Menu(read_menu, tearoff=0); read_menu.add_cascade(label="Images", menu=read_images_menu)
         read_images_menu.add_command(label="AXIS", command=lambda: self._load_data(axb_load))
         read_images_menu.add_command(label="Raw Binary", command=lambda: self._load_data(read_raw_image))
@@ -1302,11 +1307,13 @@ class AxisAppMixin2:
         read_menu.add_command(label="STXM (NeXus)", command=lambda: self._load_data(ax_nexus, group_leader=self.master))
         read_menu.add_command(label="PEEM Stack (HDF5+TIFFs)", command=lambda: self._load_data(peem_load))
         read_menu.add_command(label="SGM Stacks", command=self._load_sgm_stack)
+        read_menu.add_separator()
+        read_menu.add_command(label="Exit", command=self.master.quit)
+
+        # 2. Write Menu
+        write_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Write", menu=write_menu)
         
-        # promoted Write menu to top-level
-        write_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Write", menu=write_menu)
-        
-        # Write Images Submenu
         write_images_menu = tk.Menu(write_menu, tearoff=0); write_menu.add_cascade(label="Images", menu=write_images_menu)
         write_images_menu.add_command(label="AXIS", command=self._save_data_axb)
         write_images_graphics_menu = tk.Menu(write_images_menu, tearoff=0); write_images_menu.add_cascade(label="Graphics", menu=write_images_graphics_menu)
@@ -1314,66 +1321,19 @@ class AxisAppMixin2:
         write_images_graphics_menu.add_command(label="TIFF", command=self._save_data_tif)
         write_images_graphics_menu.add_command(label="JPG", command=self._save_data_jpg)
         
-        # Write Spectra Submenu
         write_spectra_menu = tk.Menu(write_menu, tearoff=0); write_menu.add_cascade(label="Spectra", menu=write_spectra_menu)
         write_spectra_menu.add_command(label="AXIS", command=self._save_data_spc)
         write_spectra_menu.add_command(label="XAS", command=self._save_data_xas)
         write_spectra_menu.add_command(label="CSV", command=self._save_data_csv)
-        
-        file_menu.add_separator(); file_menu.add_command(label="Exit", command=self.master.quit)
-        
-        spectra_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Spectra", menu=spectra_menu)
-        spectra_ops_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Operations", menu=spectra_ops_menu)
-        spectra_ops_menu.add_command(label="Math", command=self._open_spectra_math)
-        spectra_ops_menu.add_command(label="Linear Background", command=self._linear_background_start) # New menu item
-        spectra_ops_menu.add_command(label="Curve Fit (Linear Regression)", command=self._open_curve_fit)
-        spectra_ops_menu.add_command(label="Modify one point", command=self._modify_one_point_start)
-        spectra_ops_menu.add_command(label="Normalization", command=self._open_normalization_dialog)
-        spectra_ops_menu.add_command(label="Peak Area", command=self._open_peak_area)
-        spectra_ops_menu.add_command(label="Integrate", command=self._integrate_spectrum)
-        spectra_ops_menu.add_command(label="Differentiate", command=self._differentiate_spectrum)
-        spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
-        
-        # Truncate Submenu
-        spectra_truncate_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Truncate", menu=spectra_truncate_menu)
-        spectra_truncate_menu.add_command(label="Range (Select 2 points)", command=self._truncate_spectra_start)
-        
-        spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
-        spectra_menu.add_command(label="View Metadata", command=self._view_metadata)
-        
-        stack_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Stacks", menu=stack_menu) # Renamed to Stacks
-        stack_analyze_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Process", menu=stack_analyze_menu)
-        stack_analyze_menu.add_command(label="Process (.ncb)", command=self._load_ncb_stack)
-        stack_analyze_menu.add_command(label="Stack List Input", command=self._load_stack_list)
-        
-        # Maps Submenu
-        stack_maps_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Maps", menu=stack_maps_menu)
-        stack_maps_menu.add_command(label="Linear Combination Fit (Stack Fit)", command=self._open_stack_fit)
-        
-        stack_menu.add_command(label="Fix Distortion (Transpose)", command=self._fix_distortion) # New menu item
-        stack_menu.add_command(label="Set Physical Dims", command=self._set_physical_dims) # New menu item
-        stack_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio) # New menu item
-        stack_menu.add_command(label="Extract Spectrum (Click on Image)", state="disabled")
-        
-        stack_menu.add_command(label="Align", command=self._open_stack_align) # New menu item
-        
-        # New ROI commands moved from Images
-        stack_menu.add_separator()
-        stack_menu.add_command(label="Multi ROI Selection", command=self._open_multi_roi)
-        stack_menu.add_command(label="ROI", command=self._load_roi_map)
-        stack_menu.add_command(label="Change Mesh", command=self._open_stack_mesh)
-        stack_menu.add_command(label="Change Size", command=self._open_stack_size)
 
-        zoom_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Zoom", menu=zoom_menu)
-        
-        # Zoom Spectra Submenu
+        # 3. Zoom Menu
+        zoom_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Zoom", menu=zoom_menu)
         zoom_spectra_menu = tk.Menu(zoom_menu, tearoff=0); zoom_menu.add_cascade(label="Spectra", menu=zoom_spectra_menu)
         zoom_spectra_menu.add_command(label="Cursor", command=self._zoom_spectra_cursor)
         zoom_spectra_menu.add_command(label="Normal", command=self._zoom_spectra_normal)
         zoom_spectra_menu.add_command(label="Out x2", command=self._zoom_spectra_out_x2)
         zoom_spectra_menu.add_command(label="Numerical", command=self._zoom_spectra_numerical)
-        
-        # Zoom Image Submenu
         zoom_image_menu = tk.Menu(zoom_menu, tearoff=0); zoom_menu.add_cascade(label="Image", menu=zoom_image_menu)
         zoom_image_menu.add_command(label="Numerical", command=self._zoom_image_numerical)
         zoom_image_menu.add_command(label="Normal (Reset)", command=self._zoom_image_normal)
@@ -1382,12 +1342,24 @@ class AxisAppMixin2:
         zoom_image_menu.add_command(label="Zoom In (Center)", command=self._zoom_image_in)
         zoom_image_menu.add_command(label="Zoom Out (Center)", command=self._zoom_image_out)
 
-        # Images Menu (New)
-        images_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Images", menu=images_menu)
+        # 4. Filter Menu
+        filter_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Filter", menu=filter_menu)
+        smooth_submenu = tk.Menu(filter_menu, tearoff=0); filter_menu.add_cascade(label="Smooth", menu=smooth_submenu)
+        smooth_submenu.add_command(label="Point-binning", command=self._open_smooth_dialog)
+        smooth_submenu.add_command(label="Savitzky-Golay", command=self._open_savgol_dialog)
+        smooth_submenu.add_command(label="Median Filter", command=lambda: self._open_advanced_filter_dialog("median"))
+        smooth_submenu.add_command(label="Lee Filter", command=lambda: self._open_advanced_filter_dialog("lee"))
+        filter_menu.add_command(label="Deglitch (1D)", command=self._open_deglitch_dialog)
+        filter_menu.add_command(label="Despike (2D)", command=self._open_despike_dialog)
+        filter_menu.add_command(label="Convolve (Boxcar)", command=self._open_convolve_dialog)
+
+        # 5. Images Menu
+        images_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Images", menu=images_menu)
         images_clip_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Clip", menu=images_clip_menu)
         images_clip_menu.add_command(label="Numerical", command=self._open_clip_numerical)
         images_clip_menu.add_command(label="Histogram", command=self._open_clip_histogram)
-        
         images_transform_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Transform", menu=images_transform_menu)
         images_transform_menu.add_command(label="Flip Vertical", command=self._image_flip_v)
         images_transform_menu.add_command(label="Flip Horizontal", command=self._image_flip_h)
@@ -1399,35 +1371,110 @@ class AxisAppMixin2:
         images_avg_menu.add_command(label="Region (Polygon)", command=lambda: self._stats_roi_start(ignore_zeros=False))
         images_avg_menu.add_command(label="Region (Polygon, > 0)", command=lambda: self._stats_roi_start(ignore_zeros=True))
         images_ops_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Operations", menu=images_ops_menu)
-        images_ops_menu.add_command(label="Math", command=self._open_image_math) # This method is in Mixin1, but accessible
-        images_menu.add_command(label="Convert to OD", command=self._convert_image_od) # New menu item
-        
-        # Image Repair Submenu
+        images_ops_menu.add_command(label="Math", command=self._open_image_math)
+        images_menu.add_command(label="Convert to OD", command=self._convert_image_od)
         images_repair_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Image Repair", menu=images_repair_menu)
         images_repair_menu.add_command(label="Repair Tool Dashboard", command=self._open_image_repair_dialog)
-        
-        # Generate Mask Submenu
         images_mask_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Generate Mask", menu=images_mask_menu)
         images_mask_menu.add_command(label="Threshold", command=self._open_mask_threshold)
         images_mask_menu.add_command(label="Minimum", command=self._open_mask_minimum)
         
-        # Filter Menu
-        filter_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Filter", menu=filter_menu)
-        smooth_submenu = tk.Menu(filter_menu, tearoff=0); filter_menu.add_cascade(label="Smooth", menu=smooth_submenu)
-        smooth_submenu.add_command(label="Point-binning", command=self._open_smooth_dialog)
-        smooth_submenu.add_command(label="Savitzky-Golay", command=self._open_savgol_dialog)
+        images_cmap_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Colormap", menu=images_cmap_menu)
+        cmaps = [
+            ("Grayscale", "gray"),
+            ("Grayscale (Inverted)", "gray_r"),
+            ("Viridis (Modern)", "viridis"),
+            ("Plasma", "plasma"),
+            ("Inferno", "inferno"),
+            ("Magma", "magma"),
+            ("Jet (Legacy)", "jet"),
+            ("Rainbow", "rainbow"),
+            ("Hot", "hot"),
+            ("Cool", "cool"),
+            ("Blue-White-Red", "bwr"),
+            ("Terrain", "terrain")
+        ]
+        for label, cmap_name in cmaps:
+            images_cmap_menu.add_command(label=label, command=lambda c=cmap_name: self._set_colormap(c))
+            
+        images_menu.add_command(label="Histogram", command=self._show_image_histogram)
+        
+        images_delete_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Delete Region", menu=images_delete_menu)
+        images_delete_menu.add_command(label="Rectangle", command=lambda: self._delete_region_start('rect'))
+        images_delete_menu.add_command(label="Polygon", command=lambda: self._delete_region_start('poly'))
+        images_delete_menu.add_command(label="Circle", command=lambda: self._delete_region_start('circle'))
+        images_delete_menu.add_command(label="Point", command=lambda: self._delete_region_start('point'))
+        
+        images_profile_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Profile", menu=images_profile_menu)
+        images_profile_linear_menu = tk.Menu(images_profile_menu, tearoff=0); images_profile_menu.add_cascade(label="Linear", menu=images_profile_linear_menu)
+        images_profile_linear_menu.add_command(label="Take Profile", command=self._image_profile_start)
+        
+        images_menu.add_command(label="Clean FT", command=self._open_clean_ft_dialog)
 
-        display_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Display", menu=display_menu)
+        # 6. Stacks Menu
+        stack_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Stacks", menu=stack_menu)
+        stack_analyze_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Process", menu=stack_analyze_menu)
+        stack_analyze_menu.add_command(label="Process (.ncb)", command=self._load_ncb_stack)
+        stack_analyze_menu.add_command(label="Stack List Input", command=self._load_stack_list)
+        stack_maps_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Maps", menu=stack_maps_menu)
+        stack_maps_menu.add_command(label="Linear Combination Fit (Stack Fit)", command=self._open_stack_fit)
+        stack_menu.add_command(label="Fix Distortion (Transpose)", command=self._fix_distortion)
+        stack_menu.add_command(label="Set Physical Dims", command=self._set_physical_dims)
+        stack_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio)
+        stack_menu.add_command(label="Extract Spectrum (Click on Image)", state="disabled")
+        stack_menu.add_command(label="Align", command=self._open_stack_align)
+        stack_menu.add_separator()
+        stack_menu.add_command(label="Multi ROI Selection", command=self._open_multi_roi)
+        stack_menu.add_command(label="ROI", command=self._load_roi_map)
+        stack_menu.add_command(label="Change Mesh", command=self._open_stack_mesh)
+        stack_menu.add_command(label="Change Size", command=self._open_stack_size)
+
+        # 7. Linescans Menu (New)
+        linescan_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Linescans", menu=linescan_menu)
+        
+        linescan_add_lines_menu = tk.Menu(linescan_menu, tearoff=0)
+        linescan_menu.add_cascade(label="Add lines", menu=linescan_add_lines_menu)
+        linescan_add_lines_menu.add_command(label="Horizontal", command=self._linescan_add_horizontal_lines)
+        linescan_add_lines_menu.add_command(label="Vertical", command=self._linescan_add_vertical_lines)
+        
+        linescan_menu.add_command(label="Normalize to I0", command=self._linescan_normalize_i0)
+        linescan_menu.add_command(label="Line Fit", state="disabled") # Placeholder
+
+        # 8. Spectra Menu
+        spectra_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Spectra", menu=spectra_menu)
+        spectra_ops_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Operations", menu=spectra_ops_menu)
+        spectra_ops_menu.add_command(label="Math", command=self._open_spectra_math)
+        spectra_ops_menu.add_command(label="Linear Background", command=self._linear_background_start)
+        spectra_ops_menu.add_command(label="Curve Fit (Linear Regression)", command=self._open_curve_fit)
+        spectra_ops_menu.add_command(label="Modify one point", command=self._modify_one_point_start)
+        spectra_ops_menu.add_command(label="Normalization", command=self._open_normalization_dialog)
+        spectra_ops_menu.add_command(label="Peak Area", command=self._open_peak_area)
+        spectra_ops_menu.add_command(label="Integrate", command=self._integrate_spectrum)
+        spectra_ops_menu.add_command(label="Differentiate", command=self._differentiate_spectrum)
+        spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
+        spectra_truncate_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Truncate", menu=spectra_truncate_menu)
+        spectra_truncate_menu.add_command(label="Range (Select 2 points)", command=self._truncate_spectra_start)
+        spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
+        spectra_menu.add_command(label="View Metadata", command=self._view_metadata)
+
+        # 9. Display Menu
+        display_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Display", menu=display_menu)
         display_menu.add_command(label="9-Spectra-Display", command=self._display_9_spectra)
         display_menu.add_command(label="Scale bar position", command=self._set_scalebar_position)
         display_menu.add_command(label="Overplot Spectra", command=self._open_overplot_dialog)
         display_menu.add_command(label="RGB Composite", command=self._open_rgb_dialog)
-        display_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio) # Also in Display
+        display_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio)
 
-        # utilities menu
-        utilities_menu = tk.Menu(self.menubar, tearoff=0); self.menubar.add_cascade(label="Utilities", menu=utilities_menu)
+        # 10. Utilities Menu
+        utilities_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Utilities", menu=utilities_menu)
         utilities_menu.add_command(label="9_pad analysis", command=self._run_9pad_analysis)
         utilities_menu.add_command(label="Calculate X-ray parameters (SF)", command=self._open_scattering_factors)
+
 
     def _prepare_working_buffer(self, operation_name):
         """Ensures the operation targets Buffer 0 (Working Buffer) to preserve originals."""
@@ -2158,3 +2205,678 @@ class AxisAppMixin2:
         if AXIS_STATE.get('stats_roi_selector'):
             AXIS_STATE['stats_roi_selector'].disconnect_events()
             AXIS_STATE['stats_roi_selector'] = None
+
+    def _linescan_add_horizontal_lines(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Linescans", "Current buffer must be a 2D linescan image."); return
+        
+        numerical = messagebox.askyesno("Linescans", "Enter line locations numerically?")
+        if numerical:
+            y_coords = data['y']; y_min, y_max = min(y_coords), max(y_coords)
+            dialog = LinescanNumericalDialog(self.master, "Horizontal Range", "Y Position", y_min, y_max, AXIS_STATE['Label'])
+            if not dialog.result: return
+            val1, val2, target_buf = dialog.result
+            
+            AXIS_STATE['linescan_mode'] = 'horizontal'
+            AXIS_STATE['linescan_clicks'] = [(0, val1), (0, val2)]
+            self._do_linescan_analysis(target_buf=target_buf)
+        else:
+            messagebox.showinfo("Linescans", "Click two points on the image to define the vertical range (Horizontal lines).")
+            self._setup_linescan_selection('horizontal')
+
+    def _linescan_add_vertical_lines(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Linescans", "Current buffer must be a 2D linescan image."); return
+            
+        numerical = messagebox.askyesno("Linescans", "Enter line locations numerically?")
+        if numerical:
+            x_coords = data['x']; x_min, x_max = min(x_coords), max(x_coords)
+            dialog = LinescanNumericalDialog(self.master, "Vertical Range", "X Position", x_min, x_max, AXIS_STATE['Label'])
+            if not dialog.result: return
+            val1, val2, target_buf = dialog.result
+            
+            AXIS_STATE['linescan_mode'] = 'vertical'
+            AXIS_STATE['linescan_clicks'] = [(val1, 0), (val2, 0)]
+            self._do_linescan_analysis(target_buf=target_buf)
+        else:
+            messagebox.showinfo("Linescans", "Click two points on the image to define the horizontal range (Vertical lines).")
+            self._setup_linescan_selection('vertical')
+
+    def _setup_linescan_selection(self, mode):
+        if AXIS_STATE.get('linescan_cid'):
+            AXIS_STATE['canvas_main'].mpl_disconnect(AXIS_STATE['linescan_cid'])
+        
+        AXIS_STATE['linescan_mode'] = mode
+        AXIS_STATE['linescan_clicks'] = []
+        AXIS_STATE['linescan_cid'] = AXIS_STATE['canvas_main'].mpl_connect('button_press_event', self._on_linescan_click)
+        
+    def _on_linescan_click(self, event):
+        if event.inaxes != AXIS_STATE['ax_main']: return
+        
+        AXIS_STATE['linescan_clicks'].append((event.xdata, event.ydata))
+        ax = AXIS_STATE['ax_main']
+        
+        mode = AXIS_STATE['linescan_mode']
+        if mode == 'horizontal':
+            ax.axhline(event.ydata, color='red', linestyle='--')
+        else:
+            ax.axvline(event.xdata, color='red', linestyle='--')
+            
+        AXIS_STATE['canvas_main'].draw()
+        
+        if len(AXIS_STATE['linescan_clicks']) == 2:
+            AXIS_STATE['canvas_main'].mpl_disconnect(AXIS_STATE['linescan_cid'])
+            AXIS_STATE['linescan_cid'] = None
+            self._do_linescan_analysis()
+
+    def _do_linescan_analysis(self, target_buf=None):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        mode = AXIS_STATE['linescan_mode']; clicks = AXIS_STATE['linescan_clicks']
+        img = data['d']; x_coords = data['x']; y_coords = data['y']
+        
+        if mode == 'horizontal':
+            y1, y2 = clicks[0][1], clicks[1][1]; y_min, y_max = min(y1, y2), max(y1, y2)
+            idx = np.where((y_coords >= y_min) & (y_coords <= y_max))[0]
+            if len(idx) == 0: messagebox.showerror("Error", "No data points in selected range."); return
+            spectrum = np.mean(img[:, idx], axis=1)
+            new_x = x_coords; xl = data.get('xl', 'Energy'); label = f"Integrated {y_min:.3g}-{y_max:.3g}"
+        else:
+            x1, x2 = clicks[0][0], clicks[1][0]; x_min, x_max = min(x1, x2), max(x1, x2)
+            idx = np.where((x_coords >= x_min) & (x_coords <= x_max))[0]
+            if len(idx) == 0: messagebox.showerror("Error", "No data points in selected range."); return
+            spectrum = np.mean(img[idx, :], axis=0)
+            new_x = y_coords; xl = data.get('yl', 'Position'); label = f"Profile {x_min:.3g}-{x_max:.3g}"
+
+        if target_buf is None:
+            target_buf = simpledialog.askinteger("Linescans", "Destination Buffer (1-9):", initialvalue=1, minvalue=1, maxvalue=9)
+        if target_buf is None: return
+        
+        AXIS_STATE['Data'][target_buf] = {
+            't': '1d', 'd': spectrum.astype(np.float32), 'x': new_x.astype(np.float32),
+            'xl': xl, 'yl': 'Intensity', 'dl': f"Linescan Seg from Buf {cur_buf}: {label}"
+        }
+        AXIS_STATE['Label'][target_buf] = f" {target_buf}  {label}"
+        self._update_buffer_labels()
+        self.handle_destination_selection(target_buf)
+
+    def _linescan_normalize_i0(self):
+        log("Normalization: Starting...")
+        cur_buf = AXIS_STATE['CurBuf']
+        labels = AXIS_STATE['Label']
+        
+        # Unified Dialog
+        dialog = NormalizationBuffersDialog(self.master, cur_buf, labels)
+        if not dialog.result:
+            log("Normalization: User cancelled."); return
+            
+        i0_buf, ls_buf, target_buf = dialog.result
+        log(f"Normalization: I0={i0_buf}, LS={ls_buf}, Target={target_buf}")
+
+        # 1. Validate I0
+        i0_data = AXIS_STATE['Data'][i0_buf]
+        if not i0_data or i0_data.get('t') != '1d':
+            messagebox.showerror("Error", f"Buffer {i0_buf} must contain a 1D spectrum."); return
+            
+        # 2. Validate Linescan
+        ls_data = AXIS_STATE['Data'][ls_buf]
+        if not ls_data or ls_data.get('t') != '2d':
+            messagebox.showerror("Error", f"Buffer {ls_buf} must contain a 2D linescan image."); return
+            
+        # 3. Align and Calculate
+        try:
+            ls_energy = ls_data['x']; i0_energy = i0_data['x']; i0_vals = i0_data['d']
+            
+            if not np.array_equal(ls_energy, i0_energy):
+                log(f"Normalization: Aligning I0 to Linescan energy scale...")
+                i0_interp = np.interp(ls_energy, i0_energy, i0_vals)
+            else:
+                i0_interp = i0_vals
+                
+            img = ls_data['d']
+            img_safe = np.where(img <= 0, 1e-10, img)
+            i0_safe = np.where(i0_interp <= 0, 1e-10, i0_interp)
+            
+            if img.shape[0] != len(i0_safe):
+                messagebox.showerror("Error", f"Dimension mismatch: Image rows ({img.shape[0]}) != I0 points ({len(i0_safe)})"); return
+
+            ratio = i0_safe[:, np.newaxis] / img_safe 
+            od = np.log(ratio)
+            
+        except Exception as e:
+            log(f"Normalization EXCEPTION: {str(e)}")
+            messagebox.showerror("Error", f"Math error: {str(e)}"); return
+        
+        # 4. Save and Show
+        try:
+            new_data = copy.deepcopy(ls_data)
+            new_data['d'] = od.astype(np.float32)
+            new_data['yl'] = "Optical Density"
+            new_data['dl'] = f"OD {ls_data.get('dl', 'Linescan')} / I0(Buf {i0_buf})"
+            if 'source_buf' in new_data: del new_data['source_buf']
+            
+            AXIS_STATE['Data'][target_buf] = new_data
+            AXIS_STATE['Label'][target_buf] = f" {target_buf}  {new_data['dl']}"
+            self._update_buffer_labels()
+            log(f"Normalization: Saved to Buffer {target_buf}")
+            self.handle_destination_selection(target_buf)
+        except Exception as e:
+            log(f"Normalization EXCEPTION during save: {str(e)}")
+            messagebox.showerror("Error", f"Error saving result: {str(e)}")
+
+    def _set_colormap(self, cmap_name):
+        AXIS_STATE['cmap'] = cmap_name
+        cur_buf = AXIS_STATE['CurBuf']
+        PlotBuf(cur_buf)
+        self._update_thumbnails()
+        log(f"Colormap set to: {cmap_name}")
+
+    def _show_image_histogram(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Histogram", "Current buffer must contain a 2D image."); return
+            
+        ImageHistogramDialog(self.master, data['d'], title=f"Histogram: {data.get('dl', 'Image')}")
+
+    # --- Delete Region ---
+    def _delete_region_start(self, mode):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Delete Region", "Current buffer must contain a 2D image."); return
+            
+        self._delete_region_cleanup()
+        AXIS_STATE['delete_region_active'] = True
+        AXIS_STATE['delete_region_mode'] = mode
+        AXIS_STATE['delete_region_points'] = []
+        
+        ax = AXIS_STATE['ax_main']
+        if mode == 'rect':
+            props = dict(facecolor='red', edgecolor='white', alpha=0.3, fill=True)
+            AXIS_STATE['delete_region_selector'] = RectangleSelector(ax, self._delete_region_onselect, useblit=True, props=props)
+            log("Delete Region: RECT mode active. Drag to select.")
+        elif mode == 'poly':
+            props = dict(color='red', linewidth=2)
+            AXIS_STATE['delete_region_selector'] = PolygonSelector(ax, self._delete_region_onselect, useblit=True, props=props)
+            log("Delete Region: POLYGON mode active. Click points, double-click to finish.")
+        elif mode == 'circle':
+            props = dict(facecolor='red', edgecolor='white', alpha=0.3, fill=True)
+            AXIS_STATE['delete_region_selector'] = EllipseSelector(ax, self._delete_region_onselect, useblit=True, props=props, interactive=True)
+            log("Delete Region: CIRCLE/ELLIPSE mode active. Drag to define region.")
+        elif mode == 'point':
+            log("Delete Region: POINT mode active. Click pixel to delete.")
+
+    def _delete_region_handle_click(self, event):
+        mode = AXIS_STATE.get('delete_region_mode')
+        points = AXIS_STATE.get('delete_region_points', [])
+        points.append((event.xdata, event.ydata))
+        
+        ax = AXIS_STATE['ax_main']
+        if mode == 'point':
+            cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+            ix = (np.abs(data['x'] - event.xdata)).argmin()
+            iy = (np.abs(data['y'] - event.ydata)).argmin()
+            mask = np.zeros(data['d'].shape, dtype=bool)
+            mask[ix, iy] = True
+            self._delete_region_execute(mask, f"Point ({event.xdata:.3f}, {event.ydata:.3f})")
+        elif mode == 'circle':
+            # This is now handled by EllipseSelector
+            pass
+
+    def _delete_region_onselect(self, *args):
+        mode = AXIS_STATE.get('delete_region_mode')
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        nx, ny = data['d'].shape
+        x_mesh, y_mesh = np.meshgrid(data['x'], data['y'], indexing='ij')
+        pts = np.vstack((x_mesh.flatten(), y_mesh.flatten())).T
+        
+        if mode == 'rect':
+            eclick, erelease = args
+            x1, y1 = eclick.xdata, eclick.ydata
+            x2, y2 = erelease.xdata, erelease.ydata
+            verts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]
+            path = Path(verts)
+            mask = path.contains_points(pts).reshape((nx, ny))
+            desc = f"Rect ({x1:.2f},{y1:.2f} to {x2:.2f},{y2:.2f})"
+        elif mode == 'circle':
+            eclick, erelease = args
+            xmin, xmax = sorted([eclick.xdata, erelease.xdata])
+            ymin, ymax = sorted([eclick.ydata, erelease.ydata])
+            xc, yc = (xmin + xmax)/2, (ymin + ymax)/2
+            a, b = (xmax - xmin)/2, (ymax - ymin)/2
+            if a == 0: a = 1e-10
+            if b == 0: b = 1e-10
+            # Ellipse mask: ((x-xc)/a)^2 + ((y-yc)/b)^2 <= 1
+            mask = (((x_mesh - xc)/a)**2 + ((y_mesh - yc)/b)**2) <= 1
+            desc = f"Ellipse (Center {xc:.2f}, {yc:.2f})"
+        else: # poly
+            verts = args[0]
+            path = Path(verts)
+            mask = path.contains_points(pts).reshape((nx, ny))
+            desc = "Polygon Region"
+            
+        self._delete_region_execute(mask, desc)
+
+    def _delete_region_execute(self, mask, description):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not np.any(mask):
+            messagebox.showwarning("Delete Region", "No pixels selected."); self._delete_region_cleanup(); return
+            
+        # Unified Dialog
+        avg_val = np.mean(data['d'][mask])
+        dialog = DeleteRegionDialog(self.master, avg_val, cur_buf, AXIS_STATE['Label'])
+        if not dialog.result:
+            self._delete_region_cleanup(); return
+            
+        new_val, target_buf = dialog.result
+        
+        # 3. Apply
+        new_img = data['d'].copy()
+        new_img[mask] = new_val
+        
+        # 4. Save
+        new_data = copy.deepcopy(data)
+        new_data['d'] = new_img.astype(np.float32)
+        new_data['dl'] += f" (Deleted {description})"
+        if 'source_buf' in new_data: del new_data['source_buf']
+        
+        AXIS_STATE['Data'][target_buf] = new_data
+        AXIS_STATE['Label'][target_buf] = f" {target_buf}  {new_data['dl']}"
+        self._update_buffer_labels()
+        log(f"Delete Region: Modified image saved to Buffer {target_buf}")
+        self._delete_region_cleanup()
+        self.handle_destination_selection(target_buf)
+
+    def _delete_region_cleanup(self):
+        AXIS_STATE['delete_region_active'] = False
+        if AXIS_STATE.get('delete_region_selector'):
+            AXIS_STATE['delete_region_selector'].set_visible(False)
+            AXIS_STATE['delete_region_selector'] = None
+        AXIS_STATE['delete_region_points'] = []
+        PlotBuf(AXIS_STATE['CurBuf'])
+
+    # --- Image Profile ---
+    def _image_profile_start(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Profile", "Current buffer must contain a 2D image."); return
+            
+        AXIS_STATE['image_profile_active'] = True
+        AXIS_STATE['image_profile_points'] = []
+        log("Image Profile: CLICK 1: Start Point, CLICK 2: End Point.")
+        messagebox.showinfo("Profile", "Click 1: Start Point. Click 2: End Point.")
+
+    def _image_profile_handle_click(self, event):
+        points = AXIS_STATE.get('image_profile_points', [])
+        points.append((event.xdata, event.ydata))
+        
+        ax = AXIS_STATE['ax_main']
+        ax.plot(event.xdata, event.ydata, 'go', markersize=4)
+        AXIS_STATE['canvas_main'].draw()
+        
+        if len(points) == 2:
+            p1, p2 = points[0], points[1]
+            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'g--', linewidth=1)
+            AXIS_STATE['canvas_main'].draw()
+            self._image_profile_execute(p1, p2)
+
+    def _image_profile_execute(self, p1, p2):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        img = data['d']; x_coords = data['x']; y_coords = data['y']
+        
+        # 1. Calc profile points
+        dist = np.sqrt((p2[0]-p1[0])**2 + (p2[1]-p1[1])**2)
+        dx = np.abs(np.diff(x_coords)[0]); dy = np.abs(np.diff(y_coords)[0])
+        n_pts = int(dist / min(dx, dy)) + 2
+        n_pts = max(min(n_pts, 1000), 20) # Reasonable range
+        
+        line_x = np.linspace(p1[0], p2[0], n_pts)
+        line_y = np.linspace(p1[1], p2[1], n_pts)
+        dist_axis = np.linspace(0, dist, n_pts)
+        
+        # 2. Interpolate
+        try:
+            from scipy.interpolate import RegularGridInterpolator
+            # STXM data is often (nx, ny) with x and y vectors
+            interp = RegularGridInterpolator((x_coords, y_coords), img, bounds_error=False, fill_value=0)
+            pts = np.array([line_x, line_y]).T
+            profile_d = interp(pts)
+        except Exception:
+            # Nearest neighbor fallback
+            profile_d = []
+            for lx, ly in zip(line_x, line_y):
+                ix = (np.abs(x_coords - lx)).argmin()
+                iy = (np.abs(y_coords - ly)).argmin()
+                profile_d.append(img[ix, iy])
+            profile_d = np.array(profile_d)
+
+        # 3. Destination Buffer
+        target_buf = simpledialog.askinteger("Profile", "Destination Buffer (1-9):", initialvalue=0, minvalue=0, maxvalue=9)
+        if target_buf is None: self._image_profile_cleanup(); return
+
+        # 4. Save 1D Spectrum
+        new_data = {
+            't': '1d',
+            'x': dist_axis.astype(np.float32),
+            'd': profile_d.astype(np.float32),
+            'xl': f"Distance from ({p1[0]:.2f}, {p1[1]:.2f})",
+            'yl': data.get('yl', 'Intensity'),
+            'dl': f"Profile of {data.get('dl', 'Image')}"
+        }
+        
+        AXIS_STATE['Data'][target_buf] = new_data
+        AXIS_STATE['Label'][target_buf] = f" {target_buf}  {new_data['dl']}"
+        self._update_buffer_labels()
+        log(f"Image Profile: Saved 1D profile to Buffer {target_buf}")
+        
+        self._image_profile_cleanup()
+        self.handle_destination_selection(target_buf)
+
+    def _image_profile_cleanup(self):
+        AXIS_STATE['image_profile_active'] = False
+        AXIS_STATE['image_profile_points'] = []
+        PlotBuf(AXIS_STATE['CurBuf'])
+
+    # --- Clean FT ---
+    def _open_clean_ft_dialog(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Clean FT", "Current buffer must contain a 2D image."); return
+            
+        from ax_clean_ft import CleanFTDialog
+        CleanFTDialog(self.master, data, self._apply_clean_ft)
+
+    def _apply_clean_ft(self, new_img):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        new_data = copy.deepcopy(data)
+        new_data['d'] = new_img.astype(np.float32)
+        new_data['dl'] += " (Clean FT)"
+        if 'source_buf' in new_data: del new_data['source_buf']
+        
+        AXIS_STATE['Data'][0] = new_data
+        AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+        AXIS_STATE['CurBuf'] = 0
+        self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(0)
+        log("Clean FT: Filtered image saved to Buffer 0.")
+
+    # --- Advanced Filters (Median/Lee) ---
+    def _open_advanced_filter_dialog(self, filter_type):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data: messagebox.showwarning("Filter", "Buffer is empty."); return
+        
+        title = "Median Filter" if filter_type == "median" else "Lee Filter"
+        size = simpledialog.askinteger(title, "Enter window size (pixels, e.g. 3, 5, 7):", initialvalue=3, minvalue=3, maxvalue=51)
+        if not size: return
+        
+        try:
+            from scipy.ndimage import median_filter, uniform_filter
+            d = data['d'].astype(np.float32)
+            
+            if filter_type == "median":
+                if data.get('t') == '2d':
+                    result_d = median_filter(d, size=(size, size))
+                else:
+                    result_d = median_filter(d, size=size)
+                suffix = f"Med{size}"
+            else: # Lee Filter
+                if data.get('t') == '2d':
+                    img_mean = uniform_filter(d, (size, size))
+                    img_sqr_mean = uniform_filter(d**2, (size, size))
+                    img_var = np.maximum(0, img_sqr_mean - img_mean**2)
+                    noise_var = np.var(d)
+                    weights = img_var / (img_var + noise_var + 1e-10)
+                    result_d = img_mean + weights * (d - img_mean)
+                else:
+                    d_mean = uniform_filter(d, size)
+                    d_sqr_mean = uniform_filter(d**2, size)
+                    d_var = np.maximum(0, d_sqr_mean - d_mean**2)
+                    noise_var = np.var(d)
+                    weights = d_var / (d_var + noise_var + 1e-10)
+                    result_d = d_mean + weights * (d - d_mean)
+                suffix = f"Lee{size}"
+                
+            # Save to Buffer 0
+            new_data = copy.deepcopy(data)
+            new_data['d'] = result_d.astype(np.float32)
+            new_data['dl'] += f" ({suffix})"
+            if 'source_buf' in new_data: del new_data['source_buf']
+            
+            AXIS_STATE['Data'][0] = new_data
+            AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(0)
+            log(f"Filter: {title} ({size}) -> Buffer 0")
+            
+        except Exception as e:
+            messagebox.showerror("Filter Error", f"Failed to apply filter: {str(e)}")
+            log(f"Filter Error: {str(e)}")
+
+    def _open_deglitch_dialog(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '1d':
+            messagebox.showwarning("Deglitch", "Target must be a 1D spectrum."); return
+            
+        thresh = simpledialog.askfloat("Deglitch", "Enter Threshold (Sigma, e.g. 5.0):", initialvalue=5.0, minvalue=1.0)
+        if thresh is None: return
+        
+        try:
+            from scipy.ndimage import median_filter
+            d = data['d'].astype(np.float32)
+            med = median_filter(d, size=3)
+            diff = np.abs(d - med)
+            std = np.std(diff)
+            mask = diff > (thresh * std)
+            count = np.sum(mask)
+            
+            new_d = d.copy()
+            new_d[mask] = med[mask]
+            
+            new_data = copy.deepcopy(data)
+            new_data['d'] = new_d
+            new_data['dl'] += f" (Deglitch {thresh}s)"
+            AXIS_STATE['Data'][0] = new_data
+            AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(0)
+            log(f"Deglitch: Fixed {count} points (Thresh={thresh}) -> Buffer 0")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+
+    def _open_despike_dialog(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data or data.get('t') != '2d':
+            messagebox.showwarning("Despike", "Target must be a 2D image."); return
+            
+        thresh = simpledialog.askfloat("Despike", "Enter Threshold (Sigma, e.g. 5.0):", initialvalue=5.0, minvalue=1.0)
+        if thresh is None: return
+        
+        try:
+            from ax_image_repair import auto_despike
+            new_img, msg = auto_despike(data, thresh)
+            
+            new_data = copy.deepcopy(data)
+            new_data['d'] = new_img
+            new_data['dl'] += f" (Despike {thresh}s)"
+            AXIS_STATE['Data'][0] = new_data
+            AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(0)
+            log(f"Despike: {msg} -> Buffer 0")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+
+    def _open_convolve_dialog(self):
+        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
+        if not data: return
+        
+        width = simpledialog.askinteger("Convolve", "Enter Boxcar Width (pixels, e.g. 3):", initialvalue=3, minvalue=2)
+        if not width: return
+        
+        try:
+            from scipy.ndimage import uniform_filter
+            d = data['d'].astype(np.float32)
+            if data.get('t') == '2d':
+                result_d = uniform_filter(d, size=(width, width))
+            else:
+                result_d = uniform_filter(d, size=width)
+                
+            new_data = copy.deepcopy(data)
+            new_data['d'] = result_d
+            new_data['dl'] += f" (Convol {width})"
+            AXIS_STATE['Data'][0] = new_data
+            AXIS_STATE['Label'][0] = f" 0  {new_data['dl']}"
+            AXIS_STATE['CurBuf'] = 0
+            self._update_buffer_labels(); self._update_thumbnails(); PlotBuf(0)
+            log(f"Convolve: Applied {width}pt boxcar -> Buffer 0")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+
+class ImageHistogramDialog(tk.Toplevel):
+    def __init__(self, parent, data, title="Image Histogram"):
+        super().__init__(parent)
+        self.title(title)
+        self.data = data
+        self.create_widgets()
+        self.plot_histogram()
+        
+    def create_widgets(self):
+        self.fig = plt.Figure(figsize=(7, 5))
+        self.ax = self.fig.add_subplot(111)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self)
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        
+        # Add a close button
+        btn_frame = tk.Frame(self, pady=5)
+        btn_frame.pack(fill=tk.X)
+        tk.Button(btn_frame, text="Close", command=self.destroy).pack()
+        
+    def plot_histogram(self):
+        flat = self.data.flatten()
+        valid_data = flat[np.isfinite(flat)]
+        self.ax.clear()
+        self.ax.hist(valid_data, bins=100, color='#2196F3', edgecolor='white', alpha=0.8)
+        self.ax.set_title("Pixel Intensity Distribution")
+        self.ax.set_xlabel("Value")
+        self.ax.set_ylabel("Frequency")
+        self.ax.grid(True, alpha=0.3)
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+        self.ax.grid(True, alpha=0.3)
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+class DeleteRegionDialog(simpledialog.Dialog):
+    def __init__(self, parent, avg_val, cur_buf, labels):
+        self.avg_val = avg_val
+        self.cur_buf = cur_buf
+        self.labels = labels
+        self.result = None
+        super().__init__(parent, title="Delete Region")
+
+    def body(self, master):
+        tk.Label(master, text=f"Region Average: {self.avg_val:.4f}", font=("Arial", 10, "bold")).grid(row=0, column=0, columnspan=2, pady=10)
+        
+        tk.Label(master, text="Replacement Value:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        self.ent_val = tk.Entry(master, width=15)
+        self.ent_val.grid(row=1, column=1, padx=5, pady=5)
+        self.ent_val.insert(0, f"{self.avg_val:.4f}")
+        
+        tk.Label(master, text="Destination Buffer:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        self.dest_cb = ttk.Combobox(master, values=[self.labels[i] for i in range(1, 10)], width=30, state="readonly")
+        self.dest_cb.grid(row=2, column=1, padx=5, pady=5)
+        self.dest_cb.current(self.cur_buf-1 if 1 <= self.cur_buf <= 9 else 0)
+        
+        return self.ent_val
+
+    def apply(self):
+        try:
+            val = float(self.ent_val.get())
+            dest = int(self.dest_cb.get().split()[0])
+            self.result = (val, dest)
+        except Exception as err:
+            messagebox.showerror("Error", f"Invalid input: {err}")
+
+class NormalizationBuffersDialog(simpledialog.Dialog):
+    def __init__(self, parent, cur_buf, labels):
+        self.cur_buf = cur_buf
+        self.labels = labels
+        self.result = None
+        super().__init__(parent, title="Linescan Normalization")
+
+    def body(self, master):
+        tk.Label(master, text="Select buffers for OD calculation:", font=("Arial", 10, "bold")).grid(row=0, column=0, columnspan=2, pady=10)
+        
+        # I0 Selection
+        tk.Label(master, text="I0 Spectrum:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        self.i0_cb = ttk.Combobox(master, values=[self.labels[i] for i in range(1, 10)], width=30, state="readonly")
+        self.i0_cb.grid(row=1, column=1, padx=5, pady=5)
+        self.i0_cb.current(0) # Default to Buf 1
+        
+        # Linescan Selection
+        tk.Label(master, text="Linescan Image:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        self.ls_cb = ttk.Combobox(master, values=[self.labels[i] for i in range(1, 10)], width=30, state="readonly")
+        self.ls_cb.grid(row=2, column=1, padx=5, pady=5)
+        if 1 <= self.cur_buf <= 9:
+            self.ls_cb.current(self.cur_buf - 1)
+        else:
+            self.ls_cb.current(0)
+            
+        # Destination Selection
+        tk.Label(master, text="Destination:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        self.dest_cb = ttk.Combobox(master, values=[self.labels[i] for i in range(1, 10)], width=30, state="readonly")
+        self.dest_cb.grid(row=3, column=1, padx=5, pady=5)
+        self.dest_cb.current(0) # Default to Buf 1
+
+        return self.i0_cb
+
+    def apply(self):
+        # Extract buffer numbers from the selection strings (e.g. " 1 Empty" -> 1)
+        def get_buf(s):
+            return int(s.split()[0])
+            
+        self.result = (
+            get_buf(self.i0_cb.get()),
+            get_buf(self.ls_cb.get()),
+            get_buf(self.dest_cb.get())
+        )
+
+class LinescanNumericalDialog(simpledialog.Dialog):
+    def __init__(self, parent, title, label_text, min_val, max_val, labels):
+        self.label_text = label_text
+        self.min_val = min_val
+        self.max_val = max_val
+        self.labels = labels
+        self.result = None
+        super().__init__(parent, title=title)
+
+    def body(self, master):
+        tk.Label(master, text=f"Data Range: {self.min_val:.4f} to {self.max_val:.4f}", font=("Arial", 9, "italic")).grid(row=0, column=0, columnspan=2, pady=10)
+        
+        tk.Label(master, text=f"{self.label_text} Start:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        self.ent_start = tk.Entry(master, width=15)
+        self.ent_start.grid(row=1, column=1, padx=5, pady=5)
+        self.ent_start.insert(0, f"{self.min_val:.4f}")
+        
+        tk.Label(master, text=f"{self.label_text} End:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        self.ent_end = tk.Entry(master, width=15)
+        self.ent_end.grid(row=2, column=1, padx=5, pady=5)
+        self.ent_end.insert(0, f"{self.max_val:.4f}")
+        
+        tk.Label(master, text="Destination:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        self.dest_cb = ttk.Combobox(master, values=[self.labels[i] for i in range(1, 10)], width=30, state="readonly")
+        self.dest_cb.grid(row=3, column=1, padx=5, pady=5)
+        self.dest_cb.current(0)
+        
+        return self.ent_start
+
+    def apply(self):
+        try:
+            s = float(self.ent_start.get())
+            e = float(self.ent_end.get())
+            dest = int(self.dest_cb.get().split()[0])
+            self.result = (s, e, dest)
+        except Exception as err:
+            messagebox.showerror("Error", f"Invalid input: {err}")

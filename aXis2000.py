@@ -2,7 +2,8 @@ import tkinter as tk
 from axis_app import Axis2000App
 
 def main():
-    """Main entry point for the aXis2000 application."""
+    """Main entry point for the aXis2000 a
+    Agentpplication."""
     print("Initializing aXis2000...")
 
     root = tk.Tk()

@@ -361,7 +361,112 @@ def read_sdf(filename, channel=1, region=1, one_image=None, all_regions=False, m
                     z_unit = sa.get('Unit', [''])[0]
                 else: nz = 1
 
-        if not silent: print(f"SDF Info: Type={scan_type}, Size={nx}x{ny}x{nz}")
+        scan_type = sdf_header.get('Type', 'Unknown')
+        if isinstance(scan_type, list):
+            scan_type = " ".join([str(t) for t in scan_type])
+        scan_type = str(scan_type).strip()
+        
+        # --- Handle Line Scans (Line vs Energy) ---
+        scan_type_clean = scan_type.lower()
+        is_linescan = 'line' in scan_type_clean and 'scan' in scan_type_clean
+        
+        if is_linescan:
+            # Case 1: Multiple energies stored in stack axis (nz > 1)
+            if nz > 1:
+                # Determine spatial dimension (use nx if > 1, else ny)
+                n_spatial = nx if nx > 1 else ny
+                if n_spatial == 0: n_spatial = 1 # Safety
+                line_data = np.zeros((n_spatial, nz), dtype=np.float32)
+                
+                for i in range(nz):
+                    img_idx = i
+                    target_file = None
+                    xim_file = os.path.join(header_dir, f"{base_name}_a{img_idx:03d}.xim")
+                    if os.path.exists(xim_file): target_file = xim_file
+                    if not target_file:
+                        xim_file_num = os.path.join(header_dir, f"{base_name}_{img_idx:03d}.xim")
+                        if os.path.exists(xim_file_num): target_file = xim_file_num
+
+                    if target_file:
+                        try:
+                            with open(target_file, 'r') as f:
+                                content = f.read()
+                                data_values = [float(x) for x in content.split() if x.replace('.','',1).isdigit() or 'e' in x]
+                                data = np.array(data_values, dtype=np.float32)
+                            if len(data) >= n_spatial:
+                                line_data[:, i] = data[:n_spatial]
+                        except:
+                            pass
+                
+                s = {
+                    't': '2d',
+                    'd': line_data,
+                    'x': x_coords if x_coords is not None else np.arange(nx),
+                    'y': z_coords if z_coords is not None else np.arange(nz),
+                    'xl': f"Position ({x_unit})" if x_unit else "Position",
+                    'yl': f"Energy ({z_unit})" if z_unit else "Energy",
+                    'dl': f"{os.path.basename(filename)} Line Scan"
+                }
+                return s
+            
+            # Case 2: Single 2D block (nx points x ny energies or vice versa)
+            elif nx > 1 and ny > 1:
+                # Flexible search for data file
+                current_target = target_file
+                if not current_target:
+                    # Strategy A: base_name_a.xim (Common for some Line Scans)
+                    xim_a = os.path.join(header_dir, f"{base_name}_a.xim")
+                    if os.path.exists(xim_a):
+                        current_target = xim_a
+                    
+                    if not current_target:
+                        # Strategy B: last 3 digits + .dat (e.g., 009.dat)
+                        short_name = "".join(filter(str.isdigit, base_name))[-3:]
+                        if short_name:
+                            alt_dat = os.path.join(header_dir, f"{short_name}.dat")
+                            if os.path.exists(alt_dat):
+                                current_target = alt_dat
+
+                data = None
+                if current_target and os.path.exists(current_target):
+                    try:
+                        with open(current_target, 'r') as f:
+                            # Skip potential header lines in monolithic .dat
+                            lines = f.readlines()
+                            content = ""
+                            for line in lines:
+                                if not re.search(r'[a-zA-Z]', line) or ',' in line:
+                                    content += line + " "
+                            
+                            data_values = [float(x) for x in content.replace(',',' ').split() if x.replace('.','',1).replace('-','',1).isdigit() or 'e' in x.lower()]
+                            data = np.array(data_values, dtype=np.float32)
+                    except:
+                        pass
+                
+                if data is not None and len(data) >= nx * ny:
+                    img = data[:nx*ny].reshape((ny, nx))
+                    
+                    # Determine axis labels from header if possible
+                    xl = "X"
+                    yl = "Y"
+                    try:
+                        xl = f"{sdf_header['ScanDefinition']['Regions'][1]['PAxis']['Name'][0]} ({x_unit})"
+                        yl = f"{sdf_header['ScanDefinition']['Regions'][1]['QAxis']['Name'][0]} ({y_unit})"
+                    except:
+                        pass
+
+                    s = {
+                        't': '2d',
+                        'd': img.T.astype(np.float32),
+                        'x': x_coords if x_coords is not None else np.arange(nx),
+                        'y': y_coords if y_coords is not None else np.arange(ny),
+                        'xl': xl,
+                        'yl': yl,
+                        'dl': f"{os.path.basename(filename)} Line Scan"
+                    }
+                    return s
+                else:
+                    return 0 # Prevent fall-through to stack
 
         if (nx > 1 and ny > 1):
             

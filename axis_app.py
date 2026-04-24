@@ -143,6 +143,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             listbox.delete(0, tk.END)
             for label in AXIS_STATE['Label']:
                 listbox.insert(tk.END, label)
+            listbox.selection_set(AXIS_STATE['CurBuf'])
 
     def _update_thumbnails(self):
         thumb_axes = AXIS_STATE.get('thumb_axes', [])
@@ -410,6 +411,8 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             self._update_buffer_labels()
             self._update_thumbnails()
         AXIS_STATE['CurBuf'] = dest_buf
+        self._update_buffer_labels()
+        self._update_thumbnails()
         AXIS_STATE['Xrng'] = [0.0, 0.0]
         AXIS_STATE['Yrng'] = [0.0, 0.0]
         

@@ -70,7 +70,12 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                 target_ax.set_xlabel(s.get('xl', ''))
                 target_ax.set_ylabel(s.get('yl', ''))
                 target_ax.grid(True)
-                # Ensure labels fit
+                # Zoom Enforcement
+                xr = AXIS_STATE.get('Xrng', [0.0, 0.0])
+                yr = AXIS_STATE.get('Yrng', [0.0, 0.0])
+                if xr != [0.0, 0.0]: target_ax.set_xlim(xr[0], xr[1])
+                if yr != [0.0, 0.0]: target_ax.set_ylim(yr[0], yr[1])
+                
                 try: target_ax.figure.tight_layout()
                 except: pass
 
@@ -96,7 +101,8 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
             if not is_thumbnail: AXIS_STATE['cmin'], AXIS_STATE['cmax'] = float(vmin), float(vmax)
             
             # Render the image
-            im = target_ax.imshow(d.T, origin='lower', aspect=aspect_mode, cmap='gray', interpolation='nearest', extent=extent, vmin=vmin, vmax=vmax)
+            cmap = AXIS_STATE.get('cmap', 'gray')
+            im = target_ax.imshow(d.T, origin='lower', aspect=aspect_mode, cmap=cmap, interpolation='nearest', extent=extent, vmin=vmin, vmax=vmax)
             
             if not is_thumbnail:
                 target_ax.set_title(s.get('dl', ''))
@@ -107,8 +113,18 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                     target_ax.axis('off')
                 
                 # Final Geometry Enforcement
-                target_ax.set_xlim(extent[0], extent[1])
-                target_ax.set_ylim(extent[2], extent[3])
+                xr = AXIS_STATE.get('Xrng', [0.0, 0.0])
+                yr = AXIS_STATE.get('Yrng', [0.0, 0.0])
+                
+                if xr != [0.0, 0.0]:
+                    target_ax.set_xlim(xr[0], xr[1])
+                else:
+                    target_ax.set_xlim(extent[0], extent[1])
+                    
+                if yr != [0.0, 0.0]:
+                    target_ax.set_ylim(yr[0], yr[1])
+                else:
+                    target_ax.set_ylim(extent[2], extent[3])
                 
                 if show_equal:
                     # Maintain centered, non-stretched proportions
