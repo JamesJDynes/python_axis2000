@@ -104,6 +104,12 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         self.cid_click = AXIS_STATE['canvas_main'].mpl_connect('button_press_event', self._on_plot_click)
         self.cid_move = AXIS_STATE['canvas_main'].mpl_connect('motion_notify_event', self._on_mouse_move)
         
+        # Bind right-click for context menu
+        self.dialog.canvas_main.get_tk_widget().bind("<Button-3>", self._show_canvas_context_menu)
+        
+        # Bind double-click to copy image to clipboard
+        self.dialog.canvas_main.get_tk_widget().bind("<Double-Button-1>", lambda e: self._copy_to_clipboard())
+        
         # Initialize Cursor
         self._init_cursor()
         
@@ -433,6 +439,27 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['setting_scalebar_pos'] = True
         messagebox.showinfo("Scale Bar Position", "Click on the image to set the new scale bar position.")
         log("Click on image to set scale bar position.")
+
+    def _show_canvas_context_menu(self, event):
+        """Displays a right-click context menu on the main canvas."""
+        menu = tk.Menu(self.master, tearoff=0)
+        
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        
+        menu.add_command(label=f"Copy Plot (Image) - Buffer {cur_buf}", command=self._copy_to_clipboard)
+        menu.add_command(label="Copy Data (CSV) to Clipboard", command=self._copy_data_to_clipboard)
+        
+        menu.add_separator()
+        
+        if data and data.get('t') == '2d':
+            menu.add_command(label="Reset Zoom (Normal)", command=self._zoom_image_normal)
+            menu.add_command(label="Flip Vertical", command=self._image_flip_v)
+            menu.add_command(label="Flip Horizontal", command=self._image_flip_h)
+        else:
+            menu.add_command(label="Reset Zoom (Normal)", command=self._zoom_spectra_normal)
+            
+        menu.post(event.x_root, event.y_root)
 
     def _open_help(self):
         messagebox.showinfo("Help", "aXis2000 Python Port\n- Use File/Stacks to load data.\n- Click thumbnails to switch buffers.\n- Use Write to export results.")

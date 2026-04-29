@@ -3,6 +3,7 @@ from tkinter import messagebox, ttk
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.widgets import RectangleSelector
 import copy
 
 class CleanFTDialog(tk.Toplevel):
@@ -23,14 +24,16 @@ class CleanFTDialog(tk.Toplevel):
         # Use np.fft.fft2 and shift
         self.fft_data = np.fft.fftshift(np.fft.fft2(self.raw_img))
         self.mask = np.ones_like(self.fft_data, dtype=bool)
+        self.history = [] # For Undo
         
         self.create_widgets()
         self.update_plots()
 
     def create_widgets(self):
         # Top info
-        tk.Label(self, text="Clean FT: Click noise peaks in the Power Spectrum (Left) to remove them.", 
-                 font=("Arial", 10, "italic"), fg="#1976D2").pack(pady=5)
+        # Top info - Made more visible
+        tk.Label(self, text="Clean FT: Click to remove a point OR Drag a rectangle to remove an area.", 
+                 font=("Arial", 12, "bold"), fg="#D32F2F", bg="#FFEBEE").pack(pady=10, fill=tk.X)
         
         # Main Layout
         main_frame = tk.Frame(self)
@@ -45,11 +48,20 @@ class CleanFTDialog(tk.Toplevel):
         
         self.canvas.mpl_connect('button_press_event', self.on_click)
         
+        # Initialize Rectangle Selector
+        self.selector = RectangleSelector(self.ax_fft, self.on_select,
+                                          useblit=True,
+                                          button=[1],  # Left mouse button
+                                          minspanx=5, minspany=5,
+                                          spancoords='pixels',
+                                          interactive=True)
+        
         # Bottom Controls
         ctrl_frame = tk.Frame(self, pady=10)
         ctrl_frame.pack(fill=tk.X)
         
-        tk.Button(ctrl_frame, text="Reset Mask", command=self.reset_mask, width=15).pack(side=tk.LEFT, padx=20)
+        tk.Button(ctrl_frame, text="Undo Last", command=self.undo, width=15).pack(side=tk.LEFT, padx=5)
+        tk.Button(ctrl_frame, text="Reset All", command=self.reset_mask, width=15).pack(side=tk.LEFT, padx=5)
         
         tk.Button(ctrl_frame, text="Apply & Save to Buf 0", command=self.apply, 
                   bg="#c8e6c9", font=("Arial", 10, "bold"), width=25).pack(side=tk.RIGHT, padx=20)
@@ -82,9 +94,45 @@ class CleanFTDialog(tk.Toplevel):
         self.canvas.draw()
         self.current_img = cleaned_img
 
+    def on_select(self, eclick, erelease):
+        if not eclick.inaxes or not erelease.inaxes: return
+        if eclick.inaxes != self.ax_fft: return
+        
+        # Get coordinates in the FFT array
+        x1, y1 = eclick.xdata, eclick.ydata
+        x2, y2 = erelease.xdata, erelease.ydata
+        
+        # Sort and convert to indices
+        ix1, ix2 = sorted([int(round(x1)), int(round(x2))])
+        iy1, iy2 = sorted([int(round(y1)), int(round(y2))])
+        
+        # Clip to bounds
+        ix1, ix2 = max(0, ix1), min(self.ny - 1, ix2)
+        iy1, iy2 = max(0, iy1), min(self.nx - 1, iy2)
+        
+        # Mask the selected region
+        self.history.append(self.mask.copy())
+        self.mask[iy1:iy2+1, ix1:ix2+1] = False
+        
+        # Symmetrize (Hermitian symmetry for real images)
+        cy, cx = self.nx // 2, self.ny // 2
+        sy1, sy2 = 2*cy - iy2, 2*cy - iy1
+        sx1, sx2 = 2*cx - ix2, 2*cx - ix1
+        
+        # Clip symmetric region
+        sy1, sy2 = max(0, sy1), min(self.nx - 1, sy2)
+        sx1, sx2 = max(0, sx1), min(self.ny - 1, sx2)
+        
+        self.mask[sy1:sy2+1, sx1:sx2+1] = False
+        
+        self.update_plots()
+
     def on_click(self, event):
         if event.inaxes != self.ax_fft:
             return
+        
+        # Save state for undo
+        self.history.append(self.mask.copy())
         
         # Get coordinates in the FFT array (row, col)
         iy, ix = int(round(event.ydata)), int(round(event.xdata))
@@ -107,9 +155,18 @@ class CleanFTDialog(tk.Toplevel):
         
         self.update_plots()
 
+    def undo(self):
+        if self.history:
+            self.mask = self.history.pop()
+            self.update_plots()
+        else:
+            messagebox.showinfo("Undo", "Nothing to undo.")
+
     def reset_mask(self):
-        self.mask = np.ones_like(self.fft_data, dtype=bool)
-        self.update_plots()
+        if messagebox.askyesno("Reset", "Remove all filters and start over?"):
+            self.history.append(self.mask.copy())
+            self.mask = np.ones_like(self.fft_data, dtype=bool)
+            self.update_plots()
 
     def apply(self):
         self.apply_callback(self.current_img)

@@ -8,6 +8,11 @@ from matplotlib.path import Path
 import copy
 import os
 import re
+import io
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 from axis_com import AXIS_STATE, BUFFER_COLORS
 from plotbuf import PlotBuf
@@ -360,6 +365,69 @@ class AxisAppMixin2:
         except Exception as e:
             log(f"Fit failed: {e}")
             messagebox.showerror("Error", f"Fit failed: {e}")
+
+    def _copy_to_clipboard(self):
+        """Copies the current plot image to the clipboard."""
+        if Image is None:
+            messagebox.showerror("Error", "Pillow (PIL) is not installed.")
+            return
+
+        fig = AXIS_STATE.get('fig_main')
+        if not fig: return
+
+        # Render figure to buffer
+        buf = io.BytesIO()
+        fig.savefig(buf, format='png', bbox_inches='tight', dpi=300)
+        buf.seek(0)
+        img = Image.open(buf)
+
+        # Windows Clipboard logic
+        try:
+            import win32clipboard
+            
+            output = io.BytesIO()
+            img.convert("RGB").save(output, "BMP")
+            data = output.getvalue()[14:] # Remove BMP header
+            output.close()
+            
+            win32clipboard.OpenClipboard()
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
+            win32clipboard.CloseClipboard()
+            log("Plot copied to clipboard.")
+        except ImportError:
+            messagebox.showwarning("Clipboard Error", "pywin32 (win32clipboard) is not installed.\nPlease install it to use this feature: pip install pywin32")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to copy to clipboard: {e}")
+
+    def _copy_data_to_clipboard(self):
+        """Copies the current buffer data as CSV text to the clipboard."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        data = AXIS_STATE.get('Data', [])[cur_buf]
+        if not data:
+            messagebox.showwarning("Empty Buffer", "No data to copy.")
+            return
+
+        # Format as CSV
+        try:
+            output = io.StringIO()
+            if data.get('t') == '1d':
+                output.write(f"X ({data.get('xl', 'X')}), Y ({data.get('yl', 'Y')})\n")
+                for xv, yv in zip(data['x'], data['d']):
+                    output.write(f"{xv}, {yv}\n")
+            elif data.get('t') == '2d':
+                d = data['d']
+                for row in d:
+                    output.write(",".join(map(str, row)) + "\n")
+            
+            csv_text = output.getvalue()
+            output.close()
+            
+            self.master.clipboard_clear()
+            self.master.clipboard_append(csv_text)
+            log(f"Buffer {cur_buf} data copied to clipboard as CSV.")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to copy data: {e}")
 
     def _save_data_png(self):
         """Saves current buffer as PNG."""
@@ -1325,6 +1393,10 @@ class AxisAppMixin2:
         write_spectra_menu.add_command(label="AXIS", command=self._save_data_spc)
         write_spectra_menu.add_command(label="XAS", command=self._save_data_xas)
         write_spectra_menu.add_command(label="CSV", command=self._save_data_csv)
+        
+        write_menu.add_separator()
+        write_menu.add_command(label="Copy Plot (Image) to Clipboard", command=self._copy_to_clipboard)
+        write_menu.add_command(label="Copy Data (CSV) to Clipboard", command=self._copy_data_to_clipboard)
 
         # 3. Zoom Menu
         zoom_menu = tk.Menu(self.menubar, tearoff=0)
@@ -1344,7 +1416,7 @@ class AxisAppMixin2:
 
         # 4. Filter Menu
         filter_menu = tk.Menu(self.menubar, tearoff=0)
-        self.menubar.add_cascade(label="Filter", menu=filter_menu)
+        self.menubar.add_cascade(label="Filters", menu=filter_menu)
         smooth_submenu = tk.Menu(filter_menu, tearoff=0); filter_menu.add_cascade(label="Smooth", menu=smooth_submenu)
         smooth_submenu.add_command(label="Point-binning", command=self._open_smooth_dialog)
         smooth_submenu.add_command(label="Savitzky-Golay", command=self._open_savgol_dialog)
@@ -1353,6 +1425,7 @@ class AxisAppMixin2:
         filter_menu.add_command(label="Deglitch (1D)", command=self._open_deglitch_dialog)
         filter_menu.add_command(label="Despike (2D)", command=self._open_despike_dialog)
         filter_menu.add_command(label="Convolve (Boxcar)", command=self._open_convolve_dialog)
+        filter_menu.add_command(label="Clean FT", command=self._open_clean_ft_dialog)
 
         # 5. Images Menu
         images_menu = tk.Menu(self.menubar, tearoff=0)
@@ -1409,7 +1482,6 @@ class AxisAppMixin2:
         images_profile_linear_menu = tk.Menu(images_profile_menu, tearoff=0); images_profile_menu.add_cascade(label="Linear", menu=images_profile_linear_menu)
         images_profile_linear_menu.add_command(label="Take Profile", command=self._image_profile_start)
         
-        images_menu.add_command(label="Clean FT", command=self._open_clean_ft_dialog)
 
         # 6. Stacks Menu
         stack_menu = tk.Menu(self.menubar, tearoff=0)
