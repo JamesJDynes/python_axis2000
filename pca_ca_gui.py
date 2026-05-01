@@ -488,7 +488,10 @@ class PCACADialog(tk.Toplevel):
             return
 
         # Ask for format
-        fmt = messagebox.askquestion("Save Format", "Save as PNG (display) or TIFF (data)?", icon='question', type='yesno', default='yes')
+        msg = ("Which format would you like to use?\n\n"
+               "• Click 'Yes' for PNG (best for display/presentation)\n"
+               "• Click 'No' for TIFF (best for data analysis)")
+        fmt = messagebox.askquestion("Save Format", msg, icon='question', type='yesno', default='yes')
         format_to_save = 'PNG' if fmt == 'yes' else 'TIFF'
         ext = '.png' if format_to_save == 'PNG' else '.tif'
 

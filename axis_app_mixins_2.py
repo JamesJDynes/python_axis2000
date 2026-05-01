@@ -381,24 +381,46 @@ class AxisAppMixin2:
         buf.seek(0)
         img = Image.open(buf)
 
-        # Windows Clipboard logic
-        try:
-            import win32clipboard
-            
-            output = io.BytesIO()
-            img.convert("RGB").save(output, "BMP")
-            data = output.getvalue()[14:] # Remove BMP header
-            output.close()
-            
-            win32clipboard.OpenClipboard()
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
-            win32clipboard.CloseClipboard()
-            log("Plot copied to clipboard.")
-        except ImportError:
-            messagebox.showwarning("Clipboard Error", "pywin32 (win32clipboard) is not installed.\nPlease install it to use this feature: pip install pywin32")
-        except Exception as e:
-            messagebox.showerror("Error", f"Failed to copy to clipboard: {e}")
+        import sys
+        import subprocess
+
+        if sys.platform == 'darwin':
+            # Mac OS clipboard logic
+            try:
+                import tempfile
+                with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp:
+                    tmp_path = tmp.name
+                    img.save(tmp_path, format='PNG')
+                
+                # Use osascript to copy the image to the clipboard
+                script = f'set the clipboard to (read (POSIX file "{tmp_path}") as TIFF picture)'
+                subprocess.run(['osascript', '-e', script], check=True)
+                
+                # Cleanup
+                os.remove(tmp_path)
+                
+                log("Plot copied to clipboard (Mac).")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to copy to clipboard on Mac: {e}")
+        else:
+            # Windows Clipboard logic
+            try:
+                import win32clipboard
+                
+                output = io.BytesIO()
+                img.convert("RGB").save(output, "BMP")
+                data = output.getvalue()[14:] # Remove BMP header
+                output.close()
+                
+                win32clipboard.OpenClipboard()
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
+                win32clipboard.CloseClipboard()
+                log("Plot copied to clipboard.")
+            except ImportError:
+                messagebox.showwarning("Clipboard Error", "pywin32 (win32clipboard) is not installed.\nPlease install it to use this feature: pip install pywin32")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to copy to clipboard: {e}")
 
     def _copy_data_to_clipboard(self):
         """Copies the current buffer data as CSV text to the clipboard."""
