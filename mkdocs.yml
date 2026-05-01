@@ -1,0 +1,55 @@
+site_name: aXis2000 Manual
+site_url: https://JamesJDynes.github.io/python_axis2000/
+site_author: James J. Dynes
+site_description: Documentation for the aXis2000 X-ray image and spectral analysis suite.
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - Getting Started: getting_started.md
+  - Core Workflow:
+      - Stack Processing: stack_processing.md
+      - Alignment & Drift Correction: alignment_guide.md
+      - Image Repair & Cleaning: image_repair.md
+  - Advanced Analysis:
+      - PCA & Cluster Analysis: pca_ca_analysis.md
+  - Technical Reference:
+      - File Formats: file_formats.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed
+  - attr_list
+  - md_in_html
+
+copyright: Copyright &copy; 2026 James J. Dynes & Adam P. Hitchcock

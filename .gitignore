@@ -1,0 +1,61 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDL Software (IDL specific)
+*.pro
+*.sav
+*.prc
+*.idl
+
+# Binaries and executables
+*.exe
+*.dll
+*.so
+*.dylib
+*.bin
+
+# Documentations and binaries
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.zip
+*.rar
+*.7z
+
+# Data files (usually large/temporary)
+*.ncb
+*.nc
+*.axb
+*.hdf5
+*.xim
+*.hdr
+*.lst
+*.txt
+*.csv
+# Keep elements.dat as it's a necessary constant file
+!elements.dat
+
+# Image files (mostly captured screenshots or temporary)
+*.png
+*.bmp
+*.jpg
+*.jpeg
+*.gif
+# Keep the application icon
+!aXis2000.ico
+
+# Project and config files
+axis_config.json
+.antigravity/
+.gemini/
+.idea/
+.vscode/
+
+# Build and distribution files
+dist/
+build/
+*.egg-info/
