@@ -59,3 +59,5 @@ axis_config.json
 dist/
 build/
 *.egg-info/
+*.spec
+

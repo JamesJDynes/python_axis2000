@@ -3,9 +3,11 @@
 
 ![aXis2000 Logo](aXis2000.ico)
 
+James J. Dynes from the Canadian Light Source (Saskatoon, SK, Canada) is the creator of python axis2000. He developed it starting from Adam Hitchcock axis2000 IDL version with the assistance of gemini in an antigravity framework.
+
 **aXis2000** is a comprehensive software suite designed for the processing and analysis of Spectromicroscopy data, including **STXM** (Scanning Transmission X-ray Microscopy), **PEEM** (Photoemission Electron Microscopy), and **SGM** (Scanning Gradient Microscopy). 
 
-Originally developed in IDL by Adam P. Hitchcock (McMaster University), this Python version modernizes the codebase, offering a responsive, open-source alternative for the X-ray science community.
+Originally developed in IDL by Adam P. Hitchcock (McMaster University), this Python version modernizes the codebase, offering a responsive, open-source alternative for the X-ray science community. The Python version is compatible with both Mac and PC.
 
 ---
 
@@ -35,11 +37,14 @@ Originally developed in IDL by Adam P. Hitchcock (McMaster University), this Pyt
 *   **Dependencies**: NumPy, SciPy, Matplotlib, Pillow (PIL), h5py.
 
 ### Quick Start
-1.  **Clone the repository**:
-    ```bash
-    git clone https://github.com/JamesJDynes/python_axis2000.git
-    cd python_axis2000
-    ```
+1.  **Get the code**:
+    *   **Option A (Git)**: Clone the repository via terminal:
+        ```bash
+        git clone https://github.com/JamesJDynes/python_axis2000.git
+        cd python_axis2000
+        ```
+    *   **Option B (ZIP Download)**: Go to the GitHub repository page, click the green "**<> Code**" button, and select "**Download ZIP**". Extract the folder to your desired location and open a terminal inside that folder.
+
 2.  **Install requirements**:
     ```bash
     pip install numpy scipy matplotlib pillow h5py
@@ -48,6 +53,18 @@ Originally developed in IDL by Adam P. Hitchcock (McMaster University), this Pyt
     ```bash
     python aXis2000.py
     ```
+
+### Creating a Standalone Executable (.exe)
+If you wish to distribute aXis2000 as a single executable file that can be run without installing Python:
+1. Install PyInstaller:
+   ```bash
+   pip install pyinstaller
+   ```
+2. Build the executable:
+   ```bash
+   pyinstaller --onefile --windowed --icon=aXis2000.ico aXis2000.py
+   ```
+The newly created `aXis2000.exe` will be located in the `dist` folder.
 
 ---
 
@@ -70,6 +87,8 @@ Check the [axis2000_roadmap.md](axis2000_roadmap.md) for upcoming features, incl
 Contributions from the SpectroMicroscopy community are welcome!
 *   **Bug Reports**: Please open an Issue on GitHub with a description of the error and example data if possible.
 *   **Feature Requests**: Use the Roadmap to suggest new analysis tools.
+
+For errors, bugs, and if you want something added, contact the author at james.dynes@lightsource.ca. If you add functions to python axis2000 we would appreciate it if you would contribute to the github.
 
 ---
 

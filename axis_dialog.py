@@ -13,7 +13,7 @@ class AxisDialog(tk.Frame):
         self.master = master
         self.callbacks = app_callbacks
         self.option_vars = option_vars
-        axis_ver = '22 Mar 2026 Python'
+        axis_ver = '1 May 2026 Python'
         self.master.title(f'aXis2000 Version: {axis_ver}')
 
         self.create_top_buttons()
