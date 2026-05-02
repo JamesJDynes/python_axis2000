@@ -1523,6 +1523,8 @@ class AxisAppMixin2:
         stack_menu.add_command(label="ROI", command=self._load_roi_map)
         stack_menu.add_command(label="Change Mesh", command=self._open_stack_mesh)
         stack_menu.add_command(label="Change Size", command=self._open_stack_size)
+        stack_menu.add_command(label="Bin Stack (Spatial)", command=self._open_stack_binning)
+        stack_menu.add_command(label="Combine Two Stacks", command=self._combine_stacks)
 
         # 7. Linescans Menu (New)
         linescan_menu = tk.Menu(self.menubar, tearoff=0)
@@ -1982,6 +1984,136 @@ class AxisAppMixin2:
             messagebox.showwarning("Stack Size", "No stack loaded.")
             return
         launch_stack_ops(stack, self.master, 'size')
+
+    def _open_stack_binning(self):
+        """Perform spatial/pixel binning on the current stack."""
+        stack = AXIS_STATE.get('Stack')
+        if not stack:
+            messagebox.showwarning("Stack Binning", "No stack loaded.")
+            return
+            
+        factor = simpledialog.askinteger("Stack Binning", "Enter spatial binning factor (e.g. 2 for 2x2):", initialvalue=2, minvalue=2)
+        if not factor:
+            return
+            
+        d = stack['d']
+        nx, ny, nz = d.shape
+        new_nx = nx // factor
+        new_ny = ny // factor
+        
+        if new_nx == 0 or new_ny == 0:
+            messagebox.showerror("Error", f"Binning factor {factor} is too large for dimensions {nx}x{ny}.")
+            return
+            
+        # Crop to multiple
+        d_cropped = d[:new_nx*factor, :new_ny*factor, :]
+        
+        # Bin (mean)
+        binned_d = d_cropped.reshape((new_nx, factor, new_ny, factor, nz)).mean(axis=(1, 3))
+        
+        # Adjust coordinates
+        x_cropped = stack['x'][:new_nx*factor]
+        y_cropped = stack['y'][:new_ny*factor]
+        new_x = x_cropped.reshape((new_nx, factor)).mean(axis=1)
+        new_y = y_cropped.reshape((new_ny, factor)).mean(axis=1)
+        
+        new_s = copy.deepcopy(stack)
+        new_s['d'] = binned_d.astype(np.float32)
+        new_s['x'] = new_x
+        new_s['y'] = new_y
+        new_s['dl'] = f"{stack.get('dl', 'Stack')} (Binned {factor}x{factor})"
+        
+        # Ask to save
+        from ncb_save import ncb_save
+        from tkinter import filedialog
+        save_path = filedialog.asksaveasfilename(
+            title="Save Binned Stack",
+            initialfile="binned_stack.ncb",
+            defaultextension=".ncb",
+            filetypes=[("NCB Stack", "*.ncb"), ("All files", "*.*")]
+        )
+        if save_path:
+            success = ncb_save(new_s, save_path)
+            if success:
+                log(f"Binned stack saved to {save_path}")
+        
+        # Set as current stack and refresh UI
+        AXIS_STATE['Stack'] = new_s
+        log(f"Applied {factor}x{factor} spatial binning to stack.")
+        # self._display_stack_slice is defined in axis_app.py but can be called 
+        # or we can rely on slider event. Let's force slider to 0 to trigger update.
+        slider = AXIS_STATE.get('stack_slider')
+        if slider:
+            slider.set(0)
+            if hasattr(self, '_display_stack_slice'):
+                self._display_stack_slice(0)
+
+    def _combine_stacks(self):
+        """Combine two stacks (concatenate along Z-axis)."""
+        files = filedialog.askopenfilenames(
+            title="Select two or more .ncb stacks to combine",
+            filetypes=[("NCB Stack", "*.ncb"), ("All files", "*.*")]
+        )
+        if not files or len(files) < 2:
+            return
+
+        from ncb_load import ncb_load
+        
+        # Load all selected stacks
+        stacks = []
+        for f in files:
+            s = ncb_load(file=f, silent=True)
+            if not isinstance(s, dict) or s.get('t') != '3d':
+                messagebox.showerror("Error", f"File {os.path.basename(f)} is not a valid 3D stack.")
+                return
+            stacks.append(s)
+            
+        # Verify physical dimensions match (nx, ny)
+        base_s = stacks[0]
+        nx, ny, nz = base_s['d'].shape
+        
+        for s in stacks[1:]:
+            snx, sny, snz = s['d'].shape
+            if snx != nx or sny != ny:
+                messagebox.showerror("Error", f"Mismatched spatial dimensions: {nx}x{ny} vs {snx}x{sny}")
+                return
+                
+        # Concatenate along Z axis
+        import numpy as np
+        import copy
+        
+        d_concat = np.concatenate([s['d'] for s in stacks], axis=2)
+        z_concat = np.concatenate([s.get('z', np.zeros(s['d'].shape[2])) for s in stacks])
+        
+        # Sort by energy
+        sort_idx = np.argsort(z_concat)
+        d_sorted = d_concat[:, :, sort_idx]
+        z_sorted = z_concat[sort_idx]
+        
+        new_s = copy.deepcopy(base_s)
+        new_s['d'] = d_sorted.astype(np.float32)
+        new_s['z'] = z_sorted
+        new_s['dl'] = f"Combined Stack ({len(files)} files)"
+        
+        # Ask to save
+        from ncb_save import ncb_save
+        
+        save_path = filedialog.asksaveasfilename(
+            title="Save Combined Stack",
+            initialfile="combined_stack.ncb",
+            defaultextension=".ncb",
+            filetypes=[("NCB Stack", "*.ncb"), ("All files", "*.*")]
+        )
+        
+        if save_path:
+            success = ncb_save(new_s, save_path)
+            if success:
+                log(f"Combined stack saved to {save_path}")
+                new_s['path'] = save_path
+        
+        # Display the result
+        self._load_data(lambda: new_s, save_prompt=False)
+        log(f"Combined {len(files)} stacks successfully.")
 
     def _load_sgm_stack(self):
         """Invoke the specialized SGM directory/H5 loader."""

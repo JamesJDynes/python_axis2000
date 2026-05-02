@@ -488,10 +488,7 @@ class PCACADialog(tk.Toplevel):
             return
 
         # Ask for format
-        msg = ("Which format would you like to use?\n\n"
-               "• Click 'Yes' for PNG (best for display/presentation)\n"
-               "• Click 'No' for TIFF (best for data analysis)")
-        fmt = messagebox.askquestion("Save Format", msg, icon='question', type='yesno', default='yes')
+        fmt = messagebox.askquestion("Save Format", "Save as PNG (display) or TIFF (data)?", icon='question', type='yesno', default='yes')
         format_to_save = 'PNG' if fmt == 'yes' else 'TIFF'
         ext = '.png' if format_to_save == 'PNG' else '.tif'
 
@@ -527,19 +524,36 @@ class PCACADialog(tk.Toplevel):
             if img_save(data_mask, filename=fname, format=format_to_save):
                 n_saved += 1
 
-        # Save combined cluster map (each pixel = cluster index): <base>_cluster_map.tif
-        data_combined = {
-            't': '2d',
-            'd': self.logic.cluster_map.astype(np.float32),
-            'x': np.arange(nx),
-            'y': np.arange(ny),
-            'xl': 'X-pixels',
-            'yl': 'Y-pixels',
-            'dl': 'Cluster Map'
-        }
-        fname_combined = f"{base_no_ext}_cluster_map{ext}"
-        if img_save(data_combined, filename=fname_combined, format=format_to_save):
+        # Save combined cluster map
+        if format_to_save == 'PNG':
+            # Save colorful image for PNG using CLUSTER_CMAP
+            clmap = self.logic.cluster_map
+            # Map values (0 to nc-1) to RGBA using the colormap
+            # CLUSTER_CMAP expects values mapped from 0 to 1 based on vmin/vmax
+            norm_map = clmap / (len(IDL_COLORS) - 1)
+            colored_map = CLUSTER_CMAP(norm_map) # Shape: (nx, ny, 4)
+            
+            # Transpose and flip vertically to match standard image orientation (like img_save does)
+            img_to_save = np.flipud(np.transpose(colored_map, (1, 0, 2)))
+            
+            import matplotlib.image as mpimg
+            fname_combined = f"{base_no_ext}_cluster_map.png"
+            mpimg.imsave(fname_combined, img_to_save)
             n_saved += 1
+        else:
+            # Save as TIFF (data)
+            data_combined = {
+                't': '2d',
+                'd': self.logic.cluster_map.astype(np.float32),
+                'x': np.arange(nx),
+                'y': np.arange(ny),
+                'xl': 'X-pixels',
+                'yl': 'Y-pixels',
+                'dl': 'Cluster Map'
+            }
+            fname_combined = f"{base_no_ext}_cluster_map{ext}"
+            if img_save(data_combined, filename=fname_combined, format=format_to_save):
+                n_saved += 1
 
         messagebox.showinfo("Saved",
             f"Saved {n_saved} file(s):\n"
