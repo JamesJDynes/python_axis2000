@@ -54,6 +54,7 @@ AXIS_STATE.update({
     'overplot_buffers': [],
     'overplot_current_idx': 0,
     'overplot_clicks': [],
+    'overplot_configs': {},
     'calibration_dialog': None,
     'cursor_ref_pos': None,
     'DefPath': os.getcwd(),
@@ -405,6 +406,8 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
              # Clear overplot when switching buffers normally
              if 'overplot_list' in AXIS_STATE:
                   del AXIS_STATE['overplot_list']
+             if 'overplot_configs' in AXIS_STATE:
+                  del AXIS_STATE['overplot_configs']
                   
         if AXIS_STATE.get('copy_flag'):
             source_buf = AXIS_STATE['CurBuf']

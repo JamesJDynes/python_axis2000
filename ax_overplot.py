@@ -1,5 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
+from axis_com import AXIS_STATE
 
 class OverplotDialog(tk.Toplevel):
     def __init__(self, parent, current_buf, all_data, all_labels, callback):
@@ -10,7 +11,13 @@ class OverplotDialog(tk.Toplevel):
         self.all_labels = all_labels
         self.callback = callback
         
-        self.selected_buffers = []
+        # Load currently overplotted list to pre-populate selection order
+        current_overplots = AXIS_STATE.get('overplot_list', [])
+        self.selected_buffers = [
+            b for b in current_overplots
+            if b != self.current_buf and b in self.all_data and self.all_data[b] and isinstance(self.all_data[b], dict) and self.all_data[b].get('t') == '1d'
+        ]
+        
         self.mode_var = tk.StringVar(value="standard")
         self.rescale_var = tk.BooleanVar(value=False)
         
@@ -21,7 +28,7 @@ class OverplotDialog(tk.Toplevel):
         main_frame.pack(fill=tk.BOTH, expand=True)
         
         tk.Label(main_frame, text=f"Primary: Buffer {self.current_buf}").pack(anchor='w', pady=5)
-        tk.Label(main_frame, text="Select spectra to overplot:").pack(anchor='w')
+        tk.Label(main_frame, text="Select spectra to overplot (selection order determines plot order):").pack(anchor='w')
         
         # List of checkbuttons
         self.check_frame = tk.Frame(main_frame)
@@ -34,10 +41,16 @@ class OverplotDialog(tk.Toplevel):
             
             data = self.all_data[i]
             if data and isinstance(data, dict) and data.get('t') == '1d':
-                var = tk.BooleanVar(value=False)
+                is_pre_checked = i in self.selected_buffers
+                var = tk.BooleanVar(value=is_pre_checked)
                 self.vars[i] = var
                 label = self.all_labels[i]
-                cb = tk.Checkbutton(self.check_frame, text=label, variable=var)
+                cb = tk.Checkbutton(
+                    self.check_frame, 
+                    text=label, 
+                    variable=var,
+                    command=lambda idx=i, v=var: self.on_check_changed(idx, v)
+                )
                 cb.pack(anchor='w')
         
         if not self.vars:
@@ -59,9 +72,18 @@ class OverplotDialog(tk.Toplevel):
         tk.Button(btn_frame, text="Plot / Start", command=self.on_plot).pack(side=tk.LEFT, padx=5)
         tk.Button(btn_frame, text="Close", command=self.destroy).pack(side=tk.RIGHT)
         
+    def on_check_changed(self, idx, var):
+        if var.get():
+            if idx not in self.selected_buffers:
+                self.selected_buffers.append(idx)
+        else:
+            if idx in self.selected_buffers:
+                self.selected_buffers.remove(idx)
+
     def on_plot(self):
-        selected = [i for i, var in self.vars.items() if var.get()]
+        selected = [b for b in self.selected_buffers if b in self.vars and self.vars[b].get()]
         mode = self.mode_var.get()
         rescale = self.rescale_var.get()
         self.callback(selected, mode, rescale)
         self.destroy()
+

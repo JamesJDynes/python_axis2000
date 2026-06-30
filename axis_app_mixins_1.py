@@ -18,59 +18,33 @@ from ax_calibration import CalibrationDialog
 
 class AxisAppMixin1:
     def _plot_overlaid(self, buffers, rescale=False, offset=0, scale_factor=None, single_buffer=None):
-        cur_buf = AXIS_STATE['CurBuf']
-        cur_data = AXIS_STATE['Data'][cur_buf]
-        
-        ax = AXIS_STATE['ax_main']
-        if single_buffer is None:
-            AXIS_STATE['overplot_list'] = list(buffers) # Store for persistence
-            ax.clear()
-            x = cur_data['x']
-            d = cur_data['d']
+        if 'overplot_list' not in AXIS_STATE:
+            AXIS_STATE['overplot_list'] = []
+        if 'overplot_configs' not in AXIS_STATE:
+            AXIS_STATE['overplot_configs'] = {}
             
-            color = BUFFER_COLORS.get(cur_buf, 'blue')
-            if cur_buf == 0 and 'source_buf' in cur_data:
-                color = BUFFER_COLORS.get(cur_data['source_buf'], 'black')
-            elif cur_buf == 0:
-                color = 'black'
-                
-            ax.plot(x, d, label=f"Buf {cur_buf}", color=color)
-            ax.set_title(f"Overplot (Primary: {cur_buf})")
-            ax.set_xlabel(cur_data.get('xl', 'X-Axis'))
-            ax.set_ylabel('Intensity')
+        cur_buf = AXIS_STATE['CurBuf']
         
-        max_primary = np.max(cur_data['d']) if len(cur_data['d']) > 0 else 1.0
-        
-        bufs_to_plot = [single_buffer] if single_buffer else buffers
-        
-        for buf_idx in bufs_to_plot:
-            s = AXIS_STATE['Data'][buf_idx]
-            if s and s.get('t') == '1d':
-                x_s = s['x']
-                d_s = s['d']
-                
-                d_plot = d_s.copy()
-                
-                if scale_factor is not None:
-                     d_min = np.min(d_s)
-                     d_range = np.max(d_s) - d_min
-                     if d_range == 0: d_range = 1
-                     d_norm = (d_s - d_min) / d_range
-                     d_plot = d_norm * scale_factor + offset
-                elif offset != 0:
-                     d_min = np.min(d_s)
-                     d_plot = d_s - d_min + offset
-                elif rescale:
-                    max_s = np.max(d_s) if len(d_s) > 0 else 1.0
-                    if max_s != 0:
-                        d_plot = d_s * (max_primary / max_s)
-                
-                color = BUFFER_COLORS.get(buf_idx, 'blue')
-                ax.plot(x_s, d_plot, label=f"Buf {buf_idx}", color=color)
-        
-        ax.legend()
-        ax.grid(True)
-        AXIS_STATE['canvas_main'].draw()
+        if single_buffer is None:
+            AXIS_STATE['overplot_list'] = list(buffers)
+            AXIS_STATE['overplot_configs'] = {
+                b: {'offset': offset, 'scale_factor': scale_factor, 'rescale': rescale}
+                for b in buffers
+            }
+        else:
+            if single_buffer not in AXIS_STATE['overplot_list']:
+                AXIS_STATE['overplot_list'].append(single_buffer)
+            AXIS_STATE['overplot_configs'][single_buffer] = {
+                'offset': offset,
+                'scale_factor': scale_factor,
+                'rescale': rescale
+            }
+            # Re-order to match selected order if available
+            order = AXIS_STATE.get('overplot_selected_order')
+            if order:
+                AXIS_STATE['overplot_list'] = [b for b in order if b in AXIS_STATE['overplot_list']]
+            
+        PlotBuf(cur_buf)
 
     def _open_overplot_dialog(self):
         cur_buf = AXIS_STATE['CurBuf']
@@ -81,26 +55,63 @@ class AxisAppMixin1:
         OverplotDialog(self.master, cur_buf, AXIS_STATE['Data'], AXIS_STATE['Label'], self._do_overplot)
 
     def _do_overplot(self, selected_buffers, mode, rescale):
-        if not selected_buffers: return
+        if not selected_buffers:
+            # Clear overplot completely if no buffers are selected
+            AXIS_STATE['overplot_list'] = []
+            AXIS_STATE['overplot_configs'] = {}
+            PlotBuf(AXIS_STATE['CurBuf'])
+            log("Cleared overplot spectra.")
+            return
+
+        old_list = AXIS_STATE.get('overplot_list', [])
+        old_configs = AXIS_STATE.get('overplot_configs', {})
+
+        # Keep configs only for buffers that are still selected
+        new_list = [b for b in selected_buffers if b in old_list]
+        new_configs = {b: old_configs[b] for b in selected_buffers if b in old_configs}
+
         if mode == "standard":
-            self._plot_overlaid(selected_buffers, rescale=rescale)
+            # For standard mode, reset configs of selected buffers to standard
+            AXIS_STATE['overplot_list'] = selected_buffers
+            AXIS_STATE['overplot_configs'] = {
+                b: {'offset': 0, 'scale_factor': None, 'rescale': rescale}
+                for b in selected_buffers
+            }
+            PlotBuf(AXIS_STATE['CurBuf'])
             log(f"Overplotted buffers {selected_buffers}")
-        elif mode == "shift":
-            AXIS_STATE['overplot_mode'] = 'shift'
-            AXIS_STATE['overplot_buffers'] = selected_buffers
+        elif mode in ("shift", "scale_shift"):
+            # Determine which buffers in selected_buffers need to be newly aligned
+            buffers_to_align = [b for b in selected_buffers if b not in old_configs]
+            
+            # Store the full selection order
+            AXIS_STATE['overplot_selected_order'] = selected_buffers
+            
+            # Update state with existing/preserved ones first
+            AXIS_STATE['overplot_list'] = new_list
+            AXIS_STATE['overplot_configs'] = new_configs
+            
+            if not buffers_to_align:
+                # No new alignment needed, just update the layout order and replot
+                AXIS_STATE['overplot_list'] = selected_buffers
+                AXIS_STATE['overplot_mode'] = None
+                AXIS_STATE['overplot_buffers'] = []
+                PlotBuf(AXIS_STATE['CurBuf'])
+                log(f"Updated overplot layout: {selected_buffers}")
+                return
+                
+            # There are new buffers to align!
+            AXIS_STATE['overplot_mode'] = mode
+            AXIS_STATE['overplot_buffers'] = buffers_to_align
             AXIS_STATE['overplot_current_idx'] = 0
             AXIS_STATE['overplot_clicks'] = []
-            buf_idx = selected_buffers[0]
-            messagebox.showinfo("Shift Mode", f"Click on the plot to place the MINIMUM for Buffer {buf_idx}.")
-            log("Shift Mode: Waiting for click...")
-        elif mode == "scale_shift":
-            AXIS_STATE['overplot_mode'] = 'scale_shift'
-            AXIS_STATE['overplot_buffers'] = selected_buffers
-            AXIS_STATE['overplot_current_idx'] = 0
-            AXIS_STATE['overplot_clicks'] = []
-            buf_idx = selected_buffers[0]
-            messagebox.showinfo("Scale & Shift Mode", f"Buffer {buf_idx}:\n1. Click for MINIMUM.\n2. Click for MAXIMUM.")
-            log("Scale & Shift Mode: Waiting for clicks...")
+            
+            buf_idx = buffers_to_align[0]
+            if mode == 'shift':
+                messagebox.showinfo("Shift Mode", f"Click on the plot to place the MINIMUM for Buffer {buf_idx}.")
+                log(f"Shift Mode: Waiting for click for Buffer {buf_idx}...")
+            elif mode == 'scale_shift':
+                messagebox.showinfo("Scale & Shift Mode", f"Buffer {buf_idx}:\n1. Click for MINIMUM.\n2. Click for MAXIMUM.")
+                log(f"Scale & Shift Mode: Waiting for clicks for Buffer {buf_idx}...")
 
     def _open_spectra_math(self):
         cur_buf = AXIS_STATE['CurBuf']

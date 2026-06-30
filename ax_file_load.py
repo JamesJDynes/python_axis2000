@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import filedialog, simpledialog, messagebox
 import os
 import numpy as np
+import ax_config
 
 # Placeholder for spc_load
 def spc_load(file=None, typ='mc', xcol=1, ycol=2, skip=0, **kwargs):
@@ -48,23 +49,29 @@ class FileLoadDialog(simpledialog.Dialog):
         super().__init__(parent, title)
 
     def body(self, master):
+        # --- Load Configuration ---
+        config = ax_config.load_config()
+        mcf_path = config.get('mcf_path', '')
+        mcf_file = config.get('mcf_lastfile', '')
+        mcf_ext = config.get('mcf_ext', '*')
+
         # --- Path and File Selection ---
         path_frame = tk.Frame(master)
         path_frame.pack(fill=tk.X, pady=2)
         tk.Label(path_frame, text="Path:").pack(side=tk.LEFT)
-        self.path_var = tk.StringVar()
+        self.path_var = tk.StringVar(value=mcf_path)
         self.path_entry = tk.Entry(path_frame, textvariable=self.path_var, width=60)
         self.path_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         file_frame = tk.Frame(master)
         file_frame.pack(fill=tk.X, pady=2)
         tk.Label(file_frame, text="File:").pack(side=tk.LEFT)
-        self.fname_var = tk.StringVar()
+        self.fname_var = tk.StringVar(value=mcf_file)
         # *** THIS IS THE FIX ***
         self.file_entry = tk.Entry(file_frame, textvariable=self.fname_var, width=30)
         self.file_entry.pack(side=tk.LEFT)
         tk.Label(file_frame, text="Ext:").pack(side=tk.LEFT, padx=(5,0))
-        self.ext_var = tk.StringVar(value="*")
+        self.ext_var = tk.StringVar(value=mcf_ext)
         tk.Entry(file_frame, textvariable=self.ext_var, width=5).pack(side=tk.LEFT)
         tk.Button(file_frame, text="Browse...", command=self.browse_file).pack(side=tk.LEFT, padx=5)
         
@@ -87,6 +94,13 @@ class FileLoadDialog(simpledialog.Dialog):
         tk.Label(param_frame, text="Skip rows:").grid(row=0, column=4)
         self.skip_var = tk.StringVar(value="0")
         tk.Entry(param_frame, textvariable=self.skip_var, width=5).grid(row=0, column=5)
+        tk.Button(param_frame, text="Auto", command=self.auto_detect_skip).grid(row=0, column=6, padx=2)
+
+        # Populate preview if file exists
+        full_path = self.get_full_path()
+        if full_path and os.path.exists(full_path):
+            self.auto_detect_skip()
+            self.preview_header(reset=True)
 
         return self.file_entry
 
@@ -98,7 +112,38 @@ class FileLoadDialog(simpledialog.Dialog):
             self.path_var.set(dir_path)
             self.fname_var.set(base_name)
             self.ext_var.set(ext.lstrip('.'))
+            self.auto_detect_skip()
             self.preview_header(reset=True)
+
+    def auto_detect_skip(self):
+        """Automatically detects the number of header lines to skip."""
+        full_path = self.get_full_path()
+        if not full_path or not os.path.exists(full_path):
+            return
+        
+        try:
+            with open(full_path, 'r') as f:
+                for i, line in enumerate(f):
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    # Skip common comment characters
+                    if stripped[0] in ('#', '*', '!', '/', ';'):
+                        continue
+                    
+                    # Try to parse as numeric
+                    parts = stripped.replace(',', ' ').split()
+                    if len(parts) >= 2:
+                        try:
+                            float(parts[0])
+                            float(parts[1])
+                            # Found data!
+                            self.skip_var.set(str(i))
+                            break
+                        except ValueError:
+                            continue
+        except Exception as e:
+            print(f"Error auto-detecting skip: {e}")
 
     def preview_header(self, reset=False):
         full_path = self.get_full_path()
@@ -146,6 +191,14 @@ class FileLoadDialog(simpledialog.Dialog):
 
             # 2. Attempt Load
             self.result = spc_load(file=full_path, typ='mc', xcol=xcol, ycol=ycol, skip=skip)
+
+            # 3. Save Config on success
+            if self.result:
+                config = ax_config.load_config()
+                config['mcf_path'] = self.path_var.get()
+                config['mcf_lastfile'] = self.fname_var.get()
+                config['mcf_ext'] = self.ext_var.get()
+                ax_config.save_config(config)
         except Exception as e:
             messagebox.showerror("Error", f"Failed to load file: {e}")
             self.result = None

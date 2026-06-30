@@ -70,6 +70,47 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                 target_ax.set_xlabel(s.get('xl', ''))
                 target_ax.set_ylabel(s.get('yl', ''))
                 target_ax.grid(True)
+                
+                # Overplot drawing logic
+                overplot_list = AXIS_STATE.get('overplot_list', [])
+                overplot_configs = AXIS_STATE.get('overplot_configs', {})
+                if overplot_list:
+                    # Give primary line a label for the legend
+                    for line in target_ax.get_lines():
+                        line.set_label(f"Buf {buf_num}")
+                    
+                    max_primary = np.max(d) if len(d) > 0 else 1.0
+                    for buf_idx in overplot_list:
+                        s_over = AXIS_STATE['Data'][buf_idx]
+                        if s_over and s_over.get('t') == '1d':
+                            x_s = s_over['x']
+                            d_s = s_over['d']
+                            d_plot = d_s.copy()
+                            
+                            config = overplot_configs.get(buf_idx, {})
+                            offset = config.get('offset', 0)
+                            scale_factor = config.get('scale_factor', None)
+                            rescale = config.get('rescale', False)
+                            
+                            if scale_factor is not None:
+                                 d_min = np.min(d_s)
+                                 d_range = np.max(d_s) - d_min
+                                 if d_range == 0: d_range = 1
+                                 d_norm = (d_s - d_min) / d_range
+                                 d_plot = d_norm * scale_factor + offset
+                            elif offset != 0:
+                                 d_min = np.min(d_s)
+                                 d_plot = d_s - d_min + offset
+                            elif rescale:
+                                max_s = np.max(d_s) if len(d_s) > 0 else 1.0
+                                if max_s != 0:
+                                    d_plot = d_s * (max_primary / max_s)
+                            
+                            c_over = BUFFER_COLORS.get(buf_idx, 'blue')
+                            target_ax.plot(x_s, d_plot, plot_style, label=f"Buf {buf_idx}", color=c_over)
+                    target_ax.legend()
+                    target_ax.set_title(f"Overplot (Primary: {buf_num})")
+
                 # Zoom Enforcement
                 xr = AXIS_STATE.get('Xrng', [0.0, 0.0])
                 yr = AXIS_STATE.get('Yrng', [0.0, 0.0])
