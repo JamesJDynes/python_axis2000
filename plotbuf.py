@@ -155,6 +155,8 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
             vmin, vmax = s.get('cmin'), s.get('cmax')
             if vmin is None: vmin = np.nanmin(d)
             if vmax is None: vmax = np.nanmax(d)
+            s['actual_vmin'] = float(vmin)
+            s['actual_vmax'] = float(vmax)
             if not is_thumbnail:
                 AXIS_STATE['cmin'], AXIS_STATE['cmax'] = float(vmin), float(vmax)
                 AXIS_STATE['CMin_Actual'] = float(vmin)

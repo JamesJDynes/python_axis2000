@@ -988,24 +988,29 @@ class AxisAppMixin2:
             AXIS_STATE['ent_ymax'].delete(0, tk.END); AXIS_STATE['ent_ymax'].insert(0, f"{ylim[1]:.2f}")
             
         # Color Scale
-        cmin = AXIS_STATE.get('CMin_Actual')
-        cmax = AXIS_STATE.get('CMax_Actual')
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        cur_data = AXIS_STATE.get('Data', [])[cur_buf] if 'Data' in AXIS_STATE else None
         
         ent_cmin = AXIS_STATE.get('ent_cmin')
         ent_cmax = AXIS_STATE.get('ent_cmax')
         
-        if ent_cmin and ent_cmax and cmin is not None:
-            # Only update if user hasn't typed something (check focus? No, simpler to just update)
-            # Or only update if CMin/CMax in state is None (auto mode)
-            if AXIS_STATE.get('CMin') is None:
-                ent_cmin.delete(0, tk.END)
-                fmt = "{:.2e}" if (abs(cmin) >= 1000 or (abs(cmin) < 0.001 and cmin != 0)) else "{:.4f}"
-                ent_cmin.insert(0, fmt.format(cmin))
+        if ent_cmin and ent_cmax:
+            cmin = cur_data.get('actual_vmin') if isinstance(cur_data, dict) else None
+            cmax = cur_data.get('actual_vmax') if isinstance(cur_data, dict) else None
+            if cmin is None: cmin = AXIS_STATE.get('CMin_Actual')
+            if cmax is None: cmax = AXIS_STATE.get('CMax_Actual')
             
-            if AXIS_STATE.get('CMax') is None:
-                ent_cmax.delete(0, tk.END)
-                fmt = "{:.2e}" if (abs(cmax) >= 1000 or (abs(cmax) < 0.001 and cmax != 0)) else "{:.4f}"
-                ent_cmax.insert(0, fmt.format(cmax))
+            if cmin is not None and cmax is not None:
+                try:
+                    ent_cmin.delete(0, tk.END)
+                    fmt_min = "{:.2e}" if (abs(cmin) >= 1000 or (abs(cmin) < 0.001 and cmin != 0)) else "{:.4g}"
+                    ent_cmin.insert(0, fmt_min.format(cmin))
+                    
+                    ent_cmax.delete(0, tk.END)
+                    fmt_max = "{:.2e}" if (abs(cmax) >= 1000 or (abs(cmax) < 0.001 and cmax != 0)) else "{:.4g}"
+                    ent_cmax.insert(0, fmt_max.format(cmax))
+                except Exception:
+                    pass
 
     def _open_clip_numerical(self):
         cur_buf = AXIS_STATE['CurBuf']
