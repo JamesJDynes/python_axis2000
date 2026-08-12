@@ -153,9 +153,16 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['ent_xmax'] = self.dialog.ent_xmax
         AXIS_STATE['ent_ymin'] = self.dialog.ent_ymin
         AXIS_STATE['ent_ymax'] = self.dialog.ent_ymax
-        # New Color Scale Widgets
-        AXIS_STATE['ent_cmin'] = self.dialog.ent_cmin_v
-        AXIS_STATE['ent_cmax'] = self.dialog.ent_cmax_v
+        # Profile Widgets
+        AXIS_STATE['fig_yz'] = self.dialog.fig_yz
+        AXIS_STATE['ax_yz'] = self.dialog.ax_yz
+        AXIS_STATE['canvas_yz'] = self.dialog.canvas_yz
+        AXIS_STATE['fig_xz'] = self.dialog.fig_xz
+        AXIS_STATE['ax_xz'] = self.dialog.ax_xz
+        AXIS_STATE['canvas_xz'] = self.dialog.canvas_xz
+        
+        # Connect mouse motion event for interactive profile inspection
+        self.dialog.canvas_main.mpl_connect('motion_notify_event', self._on_mouse_move)
 
     def _init_cursor(self):
         ax = AXIS_STATE.get('ax_main')

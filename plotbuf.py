@@ -230,6 +230,10 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
         from axis_log import log
         try: log(f"GENESIS: Buf {buf_num} center-locked ok.")
         except: pass
+        app = AXIS_STATE.get('app_instance') or AXIS_STATE.get('master')
+        if app and hasattr(app, '_update_profiles'):
+            try: app._update_profiles()
+            except: pass
 
 def _draw_scalebar(ax, extent, s):
     x_range = abs(extent[1] - extent[0])

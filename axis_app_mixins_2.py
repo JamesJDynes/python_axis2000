@@ -1203,6 +1203,9 @@ class AxisAppMixin2:
         AXIS_STATE['cursor_ref_pos'] = (event.xdata, event.ydata, z_val)
         log(f"Reference point set: X={event.xdata:.4f}, Y={event.ydata:.4f}, Z={z_val:.4f}")
 
+        # Update X and Y intensity profile boxes & cursor displays
+        self._update_profiles(event.xdata, event.ydata)
+
         # Extract spectrum ONLY if current active buffer is actually a stack slice/map
         cur_buf = AXIS_STATE.get('CurBuf', 1)
         cur_data = AXIS_STATE.get('Data', [])[cur_buf] if 'Data' in AXIS_STATE else None
@@ -1223,6 +1226,103 @@ class AxisAppMixin2:
                 if next_buf > 9: next_buf = 1
                 AXIS_STATE['Data'][next_buf] = spec_struct; AXIS_STATE['Label'][next_buf] = f" {next_buf}  {spec_struct['dl']}"
                 self._update_buffer_labels(); self._update_thumbnails(); AXIS_STATE['CurBuf'] = next_buf; self._update_working_buffer(next_buf); PlotBuf(next_buf)
+
+    def _on_mouse_move(self, event):
+        """Dynamic hover update for X/Y intensity profiles when moving mouse over main plot."""
+        if event.inaxes != AXIS_STATE.get('ax_main'): return
+        if event.xdata is not None and event.ydata is not None:
+            self._update_profiles(event.xdata, event.ydata)
+
+    def _update_profiles(self, x_click=None, y_click=None):
+        """
+        Updates the X-profile (ax_xz) and Y-profile (ax_yz) plots as well as
+        cursor and difference labels based on the click/hover coordinate.
+        """
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        data = AXIS_STATE.get('Data', [])[cur_buf] if 'Data' in AXIS_STATE else None
+        
+        ax_main = AXIS_STATE.get('ax_main')
+        ax_xz = AXIS_STATE.get('ax_xz')
+        ax_yz = AXIS_STATE.get('ax_yz')
+        canvas_xz = AXIS_STATE.get('canvas_xz')
+        canvas_yz = AXIS_STATE.get('canvas_yz')
+
+        if not data or not isinstance(data, dict) or data.get('t') != '2d':
+            if ax_xz and canvas_xz:
+                ax_xz.clear()
+                canvas_xz.draw_idle()
+            if ax_yz and canvas_yz:
+                ax_yz.clear()
+                canvas_yz.draw_idle()
+            return
+
+        d = data['d'] # 2D array (nx, ny)
+        x_axis = np.array(data['x'])
+        y_axis = np.array(data['y'])
+        nx, ny = d.shape
+
+        if x_click is None or y_click is None:
+            x_click = (x_axis[0] + x_axis[-1]) / 2.0
+            y_click = (y_axis[0] + y_axis[-1]) / 2.0
+
+        x_idx = int(np.clip((np.abs(x_axis - x_click)).argmin(), 0, nx - 1))
+        y_idx = int(np.clip((np.abs(y_axis - y_click)).argmin(), 0, ny - 1))
+        x_val = float(x_axis[x_idx])
+        y_val = float(y_axis[y_idx])
+        z_val = float(d[x_idx, y_idx])
+
+        # Update Cursor UI Labels if dialog is available
+        if hasattr(self, 'dialog'):
+            if hasattr(self.dialog, 'cursor_x'): self.dialog.cursor_x.config(text=f"{x_val:.4f}")
+            if hasattr(self.dialog, 'cursor_y'): self.dialog.cursor_y.config(text=f"{y_val:.4f}")
+            if hasattr(self.dialog, 'cursor_z'): self.dialog.cursor_z.config(text=f"{z_val:.4f}")
+
+            # Update Difference UI Labels if reference point is set
+            ref_pos = AXIS_STATE.get('cursor_ref_pos')
+            if ref_pos and len(ref_pos) == 3:
+                rx, ry, rz = ref_pos
+                dx = x_val - rx
+                dy = y_val - ry
+                dz = z_val - rz
+                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
+                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
+                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
+
+        # --- Render X-Profile (Horizontal cut along row y_idx) ---
+        if ax_xz and canvas_xz:
+            ax_xz.clear()
+            profile_x = d[:, y_idx]
+            ax_xz.plot(x_axis, profile_x, color='navy', linewidth=1.0)
+            ax_xz.axvline(x_val, color='red', linestyle='--', alpha=0.7)
+            
+            if ax_main:
+                ax_xz.set_xlim(ax_main.get_xlim())
+            else:
+                ax_xz.set_xlim(x_axis[0], x_axis[-1])
+                
+            ax_xz.set_xlabel(data.get('xl', 'X'), fontsize=8)
+            ax_xz.set_ylabel('Intensity', fontsize=8)
+            ax_xz.tick_params(labelsize=8)
+            ax_xz.grid(True, alpha=0.3)
+            canvas_xz.draw_idle()
+
+        # --- Render Y-Profile (Vertical cut along column x_idx) ---
+        if ax_yz and canvas_yz:
+            ax_yz.clear()
+            profile_y = d[x_idx, :]
+            ax_yz.plot(profile_y, y_axis, color='navy', linewidth=1.0)
+            ax_yz.axhline(y_val, color='red', linestyle='--', alpha=0.7)
+            
+            if ax_main:
+                ax_yz.set_ylim(ax_main.get_ylim())
+            else:
+                ax_yz.set_ylim(y_axis[0], y_axis[-1])
+                
+            ax_yz.set_ylabel(data.get('yl', 'Y'), fontsize=8)
+            ax_yz.set_xlabel('Intensity', fontsize=8)
+            ax_yz.tick_params(labelsize=8)
+            ax_yz.grid(True, alpha=0.3)
+            canvas_yz.draw_idle()
 
     def _on_zoom_select(self, eclick, erelease):
         x1, y1 = eclick.xdata, eclick.ydata; x2, y2 = erelease.xdata, erelease.ydata

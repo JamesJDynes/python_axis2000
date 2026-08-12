@@ -60,7 +60,8 @@ class AxisDialog(tk.Frame):
         col1 = tk.Frame(main_frame)
         col1.pack(side=tk.LEFT, fill=tk.Y, padx=2)
         
-        self.fig_yz = plt.Figure(figsize=(1.2, 2.8)) # Shrank height from 3.0 to 2.8
+        self.fig_yz = plt.Figure(figsize=(1.4, 2.8))
+        self.fig_yz.subplots_adjust(left=0.35, right=0.95, top=0.92, bottom=0.15)
         self.ax_yz = self.fig_yz.add_subplot(111)
         self.canvas_yz = FigureCanvasTkAgg(self.fig_yz, master=col1)
         self.canvas_yz.get_tk_widget().pack()
@@ -108,13 +109,14 @@ class AxisDialog(tk.Frame):
         plot_frame = tk.Frame(col2)
         plot_frame.pack(fill=tk.BOTH, expand=True)
         
-        self.fig_main = plt.Figure(figsize=(3.6, 3.0)) # Shrank height
+        self.fig_main = plt.Figure(figsize=(3.6, 2.8))
+        self.fig_main.subplots_adjust(left=0.15, right=0.92, top=0.92, bottom=0.15)
         self.ax_main = self.fig_main.add_subplot(111)
         self.canvas_main = FigureCanvasTkAgg(self.fig_main, master=plot_frame)
         self.canvas_main.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         
         # Colorbar Frame (Right of Plot)
-        cbar_frame = tk.Frame(plot_frame, width=60) # Increased width
+        cbar_frame = tk.Frame(plot_frame, width=60)
         cbar_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5)
         
         # Max Value Entry (Larger)
@@ -135,6 +137,13 @@ class AxisDialog(tk.Frame):
         self.ent_cmin_v = tk.Entry(cbar_frame, width=12, font=("Arial", 10))
         self.ent_cmin_v.pack(side=tk.BOTTOM, pady=2)
         self.ent_cmin_v.bind('<Return>', lambda e: self.callbacks.get('apply_color_scale')())
+
+        # --- X-Profile Plot (Directly under main plot x-axis legend) ---
+        self.fig_xz = plt.Figure(figsize=(3.6, 0.9))
+        self.fig_xz.subplots_adjust(left=0.15, right=0.92, top=0.92, bottom=0.35)
+        self.ax_xz = self.fig_xz.add_subplot(111)
+        self.canvas_xz = FigureCanvasTkAgg(self.fig_xz, master=col2)
+        self.canvas_xz.get_tk_widget().pack(fill=tk.X, pady=(2, 4))
 
         # --- Stack Controls ---
         self.stack_frame = tk.Frame(col2)
@@ -203,12 +212,6 @@ class AxisDialog(tk.Frame):
             command=self.callbacks.get('on_option_change')
         )
         self.equal_check.pack(side=tk.LEFT, padx=5)
-
-        self.fig_xz = plt.Figure(figsize=(3.6, 0.75)) # Shrank height further to 0.75
-        self.fig_xz.subplots_adjust(bottom=0.35) # Add space for axis labels
-        self.ax_xz = self.fig_xz.add_subplot(111)
-        self.canvas_xz = FigureCanvasTkAgg(self.fig_xz, master=col2)
-        self.canvas_xz.get_tk_widget().pack(fill=tk.X)
 
         # --- Column 4: Thumbnails and Log ---
         col4 = tk.Frame(main_frame)
