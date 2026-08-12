@@ -463,6 +463,12 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         messagebox.showinfo("Scale Bar Position", "Click on the image to set the new scale bar position.")
         log("Click on image to set scale bar position.")
 
+    def _reset_scalebar_position(self):
+        AXIS_STATE['scalebar_pos'] = None
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        PlotBuf(cur_buf)
+        log("Reset scale bar position to lower right.")
+
     def _show_canvas_context_menu(self, event):
         """Displays a right-click context menu on the main canvas."""
         menu = tk.Menu(self.master, tearoff=0)

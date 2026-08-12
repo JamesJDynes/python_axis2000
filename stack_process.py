@@ -602,14 +602,8 @@ class StackProcessDialog(tk.Toplevel):
             x_range = abs(extent[1] - extent[0])
             xl_str = self.stack_data.get('xl', '')
             
-            units = "pixels"
-            if "(um)" in xl_str: units = "um"
-            elif "(nm)" in xl_str: units = "nm"
-            elif "(mm)" in xl_str: units = "mm"
-            elif "um" in xl_str: units = "um"
-            
-            if units == "pixels" and x_range < 1000 and x_range > 0:
-                 units = "um"
+            from axis_com import detect_axis_units
+            units = detect_axis_units(xl_str, x_range)
 
             if x_range > 0:
                 if self.zoom_limits:

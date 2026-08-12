@@ -1587,6 +1587,7 @@ class AxisAppMixin2:
         self.menubar.add_cascade(label="Display", menu=display_menu)
         display_menu.add_command(label="9-Spectra-Display", command=self._display_9_spectra)
         display_menu.add_command(label="Scale bar position", command=self._set_scalebar_position)
+        display_menu.add_command(label="Reset scale bar position", command=self._reset_scalebar_position)
         display_menu.add_command(label="Overplot Spectra", command=self._open_overplot_dialog)
         display_menu.add_command(label="RGB Composite", command=self._open_rgb_dialog)
         display_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio)
@@ -1594,6 +1595,8 @@ class AxisAppMixin2:
         # 10. Utilities Menu
         utilities_menu = tk.Menu(self.menubar, tearoff=0)
         self.menubar.add_cascade(label="Utilities", menu=utilities_menu)
+        utilities_menu.add_command(label="Scale bar position", command=self._set_scalebar_position)
+        utilities_menu.add_command(label="Reset scale bar position", command=self._reset_scalebar_position)
         utilities_menu.add_command(label="9_pad analysis", command=self._run_9pad_analysis)
         utilities_menu.add_command(label="Calculate X-ray parameters (SF)", command=self._open_scattering_factors)
 

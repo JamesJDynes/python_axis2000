@@ -235,14 +235,13 @@ def _draw_scalebar(ax, extent, s):
     x_range = abs(extent[1] - extent[0])
     if x_range <= 0: return
     
+    from axis_com import detect_axis_units
     xl_str = s.get('xl', '')
-    units = "pixels"
-    if "(um)" in xl_str: units = "um"
-    elif "(nm)" in xl_str: units = "nm"
-    elif "(mm)" in xl_str: units = "mm"
+    units = detect_axis_units(xl_str, x_range)
     
     # Auto-length (20% of screen)
     target_len = x_range * 0.2
+    if target_len <= 0: return
     order = 10 ** np.floor(np.log10(target_len))
     norm_len = target_len / order
     if norm_len < 1.5: bar_len = 1 * order
@@ -250,7 +249,15 @@ def _draw_scalebar(ax, extent, s):
     elif norm_len < 7.5: bar_len = 5 * order
     else: bar_len = 10 * order
     
-    sb_kwargs = {'loc': 'lower right', 'pad': 0.5, 'color': 'black', 'frameon': True, 'size_vertical': abs(extent[3]-extent[2])*0.01}
+    sb_kwargs = {'pad': 0.5, 'color': 'black', 'frameon': True, 'size_vertical': abs(extent[3]-extent[2])*0.01}
+    scalebar_pos = AXIS_STATE.get('scalebar_pos')
+    if scalebar_pos and isinstance(scalebar_pos, (tuple, list)) and len(scalebar_pos) == 2:
+        sb_kwargs['loc'] = 'center'
+        sb_kwargs['bbox_to_anchor'] = (scalebar_pos[0], scalebar_pos[1])
+        sb_kwargs['bbox_transform'] = ax.transData
+    else:
+        sb_kwargs['loc'] = 'lower right'
+
     scalebar = AnchoredSizeBar(ax.transData, bar_len, f"{bar_len:.4g} {units}", **sb_kwargs)
     scalebar.patch.set_facecolor('white')
     scalebar.patch.set_alpha(0.7)

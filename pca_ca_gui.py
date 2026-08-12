@@ -618,13 +618,8 @@ class PCACADialog(tk.Toplevel):
         if not self.extent: return
         
         x_range = abs(self.extent[1] - self.extent[0])
-        xl_str = self.xl.lower()
-        
-        units = "pixels"
-        if "um" in xl_str: units = "um"
-        elif "nm" in xl_str: units = "nm"
-        elif "mm" in xl_str: units = "mm"
-        elif x_range < 1000 and x_range > 0: units = "um" # Guessing for STXM
+        from axis_com import detect_axis_units
+        units = detect_axis_units(self.xl, x_range)
         
         if x_range > 0:
             target_len = x_range * 0.2
