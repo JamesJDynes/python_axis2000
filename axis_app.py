@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import tkinter as tk
 from tkinter import messagebox, simpledialog, filedialog
 import copy
@@ -80,6 +96,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             'quit': self.master.destroy,
             'nexus_viewer': self._open_nexus_viewer,
             'help': self._open_help,
+            'show_license': self._show_license_dialog,
             'reset_colors': lambda: messagebox.showinfo("Not Implemented", "Reset Colors not implemented"),
             'copy_buffer_start': self.start_copy_mode,
             'clear_buffer': self._clear_buffers_dialog,
@@ -87,7 +104,8 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             'on_thumb_click': self.handle_thumb_click,
             'on_option_change': self.handle_option_change,
             'apply_gui_zoom': self._apply_gui_zoom,
-            'apply_color_scale': self._apply_color_scale
+            'apply_color_scale': self._apply_color_scale,
+            'reset_color_scale': self._reset_color_scale
         }
         
         self.dialog = AxisDialog(self.master, app_callbacks=callbacks, option_vars=AXIS_STATE['option_vars'])
@@ -279,6 +297,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
                     'x': x_coords, 'y': y_coords, 
                     'xl': data.get('xl', 'X'), 'yl': data.get('yl', 'Y'), 
                     'dl': f"{data['dl']} (Avg)",
+                    'is_stack_slice': True,
                     'force_aspect': physical_aspect # Immutable geometric tag
                 }
                 nz = data['d'].shape[2]
@@ -355,6 +374,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             'x': x_coords, 'y': y_coords, 
             'xl': stack.get('xl', 'X'), 'yl': stack.get('yl', 'Y'), 
             'dl': f"{stack['dl']} (E={z_val:.2f} {z_unit})",
+            'is_stack_slice': True,
             'force_aspect': stack.get('force_aspect') # Pass along the geometric tag
         }
         
@@ -470,3 +490,88 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
     def _open_nexus_viewer(self):
         launch_nexus_viewer(self.master)
         log("Opened Nexus File Viewer.")
+
+    def _show_license_dialog(self):
+        """Displays the About & License dialog with image, app info, and scrollable GPLv3 text."""
+        dialog = tk.Toplevel(self.master)
+        dialog.title("About & License - aXis2000")
+        dialog.geometry("640x580")
+        dialog.transient(self.master)
+        dialog.grab_set()
+
+        # Header Frame
+        header_frame = tk.Frame(dialog, bg="#1e293b", padx=15, pady=15)
+        header_frame.pack(fill=tk.X)
+
+        # Try loading an image logo if available
+        logo_img = None
+        try:
+            from PIL import Image, ImageTk
+            logo_path = os.path.join(os.getcwd(), "logo", "logo000.png")
+            if not os.path.exists(logo_path):
+                logo_path = os.path.join(os.getcwd(), "aXis2000.ico")
+            if os.path.exists(logo_path):
+                img = Image.open(logo_path)
+                img.thumbnail((70, 70))
+                logo_img = ImageTk.PhotoImage(img)
+                lbl_logo = tk.Label(header_frame, image=logo_img, bg="#1e293b")
+                lbl_logo.image = logo_img  # keep reference
+                lbl_logo.pack(side=tk.LEFT, padx=(0, 15))
+        except Exception:
+            pass
+
+        info_text_frame = tk.Frame(header_frame, bg="#1e293b")
+        info_text_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        lbl_title = tk.Label(info_text_frame, text="aXis2000 (Python Version)", font=("Arial", 14, "bold"), fg="#ffffff", bg="#1e293b")
+        lbl_title.pack(anchor="w")
+
+        lbl_subtitle = tk.Label(info_text_frame, text="Analysis of X-ray Images and Spectra | Version 1 May 2026", font=("Arial", 9, "italic"), fg="#cbd5e1", bg="#1e293b")
+        lbl_subtitle.pack(anchor="w", pady=(2, 5))
+
+        lbl_credits = tk.Label(
+            info_text_frame,
+            text="Created by James J. Dynes (Canadian Light Source)\nOriginal IDL Version by Adam P. Hitchcock (McMaster University)",
+            font=("Arial", 9),
+            fg="#e2e8f0",
+            bg="#1e293b",
+            justify=tk.LEFT
+        )
+        lbl_credits.pack(anchor="w")
+
+        # License summary header
+        lic_bar = tk.Frame(dialog, bg="#0f172a", padx=15, pady=6)
+        lic_bar.pack(fill=tk.X)
+        lbl_lic_tag = tk.Label(lic_bar, text="License: GNU General Public License v3.0 (GPLv3)", font=("Arial", 10, "bold"), fg="#38bdf8", bg="#0f172a")
+        lbl_lic_tag.pack(anchor="w")
+
+        # License Text Area
+        txt_frame = tk.Frame(dialog, padx=10, pady=10)
+        txt_frame.pack(fill=tk.BOTH, expand=True)
+
+        txt_scrollbar = tk.Scrollbar(txt_frame)
+        txt_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        txt_license = tk.Text(txt_frame, wrap=tk.WORD, yscrollcommand=txt_scrollbar.set, font=("Consolas", 9), bg="#f8fafc", fg="#334155")
+        txt_license.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        txt_scrollbar.config(command=txt_license.yview)
+
+        # Load LICENSE file text
+        license_path = os.path.join(os.getcwd(), "LICENSE")
+        if os.path.exists(license_path):
+            try:
+                with open(license_path, "r", encoding="utf-8", errors="ignore") as f:
+                    license_content = f.read()
+                txt_license.insert(tk.END, license_content)
+            except Exception as e:
+                txt_license.insert(tk.END, f"Error loading LICENSE file: {e}")
+        else:
+            txt_license.insert(tk.END, "GNU General Public License v3.0 (GPLv3)\n\nLicense file not found.")
+        
+        txt_license.config(state=tk.DISABLED)
+
+        # Bottom Button Frame
+        btn_frame = tk.Frame(dialog, pady=10)
+        btn_frame.pack(fill=tk.X)
+        btn_close = tk.Button(btn_frame, text="Close", width=12, command=dialog.destroy, font=("Arial", 10, "bold"))
+        btn_close.pack()

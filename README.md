@@ -97,5 +97,8 @@ For errors, bugs, and if you want something added, contact the author at james.d
 *   **Original Author**: Adam P. Hitchcock (McMaster University)
 *   **Community Support**: Based on decades of evolution and feedback from X-ray researchers globally.
 
+## 📄 License
+This project is licensed under the **GNU General Public License v3.0 (GPLv3)** - see the [LICENSE](file:///c:/Users/dynesj/PycharmProjects/PythonProject/aXis2000/LICENSE) file for details.
+
 ---
 *aXis2000 is specialized software for scientific research. Use responsibly and cite accordingly.*

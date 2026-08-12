@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import tkinter as tk
 from tkinter import messagebox, simpledialog, filedialog, ttk
 import numpy as np
@@ -941,19 +957,21 @@ class AxisAppMixin2:
                 PlotBuf(cur_buf)
                 log(f"Color scale applied: {cmin:.2e} - {cmax:.2e}")
             else:
-                # Reset to auto
-                cur_buf = AXIS_STATE['CurBuf']
-                data = AXIS_STATE['Data'][cur_buf]
-                if data:
-                    if 'cmin' in data: del data['cmin']
-                    if 'cmax' in data: del data['cmax']
-                
-                PlotBuf(cur_buf)
-                self._update_zoom_fields() # Will update color fields too
-                log(f"Color scale reset to auto for Buffer {cur_buf}.")
+                self._reset_color_scale()
                 
         except ValueError:
             messagebox.showerror("Error", "Invalid numerical input.")
+
+    def _reset_color_scale(self):
+        """Resets color scale back to original auto limits for the current buffer."""
+        cur_buf = AXIS_STATE['CurBuf']
+        data = AXIS_STATE['Data'][cur_buf]
+        if data:
+            if 'cmin' in data: del data['cmin']
+            if 'cmax' in data: del data['cmax']
+        
+        PlotBuf(cur_buf)
+        log(f"Color scale reset to original limits for Buffer {cur_buf}.")
 
     def _update_zoom_fields(self):
         """Updates zoom and color fields."""
@@ -1176,8 +1194,23 @@ class AxisAppMixin2:
                     if AXIS_STATE['overplot_current_idx'] < len(buffers): messagebox.showinfo("Next", "Click MIN/MAX.")
                     else: AXIS_STATE['overplot_mode'] = None; messagebox.showinfo("Done", "Complete.")
             return
+        # Always set reference point for distance/difference calculation on any image click
+        z_val = 0.0
+        z_text = self.dialog.cursor_z.cget("text")
+        if z_text.strip(): 
+            try: z_val = float(z_text)
+            except: pass
+        AXIS_STATE['cursor_ref_pos'] = (event.xdata, event.ydata, z_val)
+        log(f"Reference point set: X={event.xdata:.4f}, Y={event.ydata:.4f}, Z={z_val:.4f}")
+
+        # Extract spectrum ONLY if current active buffer is actually a stack slice/map
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        cur_data = AXIS_STATE.get('Data', [])[cur_buf] if 'Data' in AXIS_STATE else None
         stack = AXIS_STATE.get('Stack')
-        if stack:
+        
+        is_stack_buf = cur_data and isinstance(cur_data, dict) and cur_data.get('is_stack_slice', False)
+        
+        if is_stack_buf and stack:
             x_phys, y_phys = event.xdata, event.ydata
             x_axis = stack['x']; y_axis = stack['y']
             x_idx = (np.abs(x_axis - x_phys)).argmin(); y_idx = (np.abs(y_axis - y_phys)).argmin()
@@ -1186,17 +1219,10 @@ class AxisAppMixin2:
                 log(f"Extracting spectrum at ({x_idx}, {y_idx})")
                 spectrum = stack['d'][x_idx, y_idx, :]; z_axis = stack['z']
                 spec_struct = {'t': '1d', 'x': z_axis, 'd': spectrum, 'xl': stack.get('zl', 'Energy'), 'yl': 'Intensity', 'dl': f"Spec ({x_idx},{y_idx})"}
-                next_buf = AXIS_STATE['CurBuf'] + 1; 
+                next_buf = cur_buf + 1; 
                 if next_buf > 9: next_buf = 1
                 AXIS_STATE['Data'][next_buf] = spec_struct; AXIS_STATE['Label'][next_buf] = f" {next_buf}  {spec_struct['dl']}"
                 self._update_buffer_labels(); self._update_thumbnails(); AXIS_STATE['CurBuf'] = next_buf; self._update_working_buffer(next_buf); PlotBuf(next_buf)
-            return
-        z_val = 0.0; z_text = self.dialog.cursor_z.cget("text")
-        if z_text.strip(): 
-            try: z_val = float(z_text)
-            except: pass
-        AXIS_STATE['cursor_ref_pos'] = (event.xdata, event.ydata, z_val)
-        log(f"Reference point set: X={event.xdata:.4f}, Y={event.ydata:.4f}, Z={z_val:.4f}")
 
     def _on_zoom_select(self, eclick, erelease):
         x1, y1 = eclick.xdata, eclick.ydata; x2, y2 = erelease.xdata, erelease.ydata
@@ -1570,6 +1596,12 @@ class AxisAppMixin2:
         self.menubar.add_cascade(label="Utilities", menu=utilities_menu)
         utilities_menu.add_command(label="9_pad analysis", command=self._run_9pad_analysis)
         utilities_menu.add_command(label="Calculate X-ray parameters (SF)", command=self._open_scattering_factors)
+
+        # 11. Help Menu
+        help_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Help", menu=help_menu)
+        help_menu.add_command(label="User Guide / Help", command=self._open_help)
+        help_menu.add_command(label="About & License (?)", command=self._show_license_dialog)
 
 
     def _prepare_working_buffer(self, operation_name):

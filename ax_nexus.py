@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
 import os
@@ -167,7 +183,22 @@ class AxNexusDialog(tk.Toplevel):
             if channel_names:
                 for option in channel_names:
                     menu.add_command(label=option, command=tk._setit(self.selected_channel_var, option))
-                self.selected_channel_var.set(channel_names[0])
+                
+                # Default channel selection: prioritize CHAN_17 over CHAN_19 or first channel
+                default_ch = None
+                for ch in channel_names:
+                    if "chan_17" in ch.lower() or "chan17" in ch.lower():
+                        default_ch = ch
+                        break
+                if not default_ch:
+                    for ch in channel_names:
+                        if "17" in ch:
+                            default_ch = ch
+                            break
+                if not default_ch:
+                    default_ch = channel_names[0]
+
+                self.selected_channel_var.set(default_ch)
             else:
                 self.selected_channel_var.set("None")
 

@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import tkinter as tk
 from tkinter import ttk
 import matplotlib.pyplot as plt
@@ -28,6 +44,7 @@ class AxisDialog(tk.Frame):
         tk.Button(bar, text="Quit", command=self.callbacks.get('quit')).pack(side=tk.LEFT, padx=1)
         tk.Button(bar, text="Nexus", command=self.callbacks.get('nexus_viewer')).pack(side=tk.LEFT, padx=1)
         tk.Button(bar, text="Help", command=self.callbacks.get('help')).pack(side=tk.LEFT, padx=1)
+        tk.Button(bar, text="?", width=3, font=("Arial", 9, "bold"), command=self.callbacks.get('show_license')).pack(side=tk.LEFT, padx=1)
         
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=5)
         
@@ -110,9 +127,13 @@ class AxisDialog(tk.Frame):
         self.canvas_cbar.pack(side=tk.TOP, fill=tk.Y, expand=True, pady=2)
         self.canvas_cbar.bind('<Configure>', self._redraw_gradient)
         
+        # Reset Scale Button (Bottom)
+        self.btn_reset_scale = tk.Button(cbar_frame, text="Reset", font=("Arial", 8, "bold"), command=lambda: self.callbacks.get('reset_color_scale')())
+        self.btn_reset_scale.pack(side=tk.BOTTOM, pady=(0, 2))
+
         # Min Value Entry (Larger)
         self.ent_cmin_v = tk.Entry(cbar_frame, width=12, font=("Arial", 10))
-        self.ent_cmin_v.pack(side=tk.BOTTOM, pady=5)
+        self.ent_cmin_v.pack(side=tk.BOTTOM, pady=2)
         self.ent_cmin_v.bind('<Return>', lambda e: self.callbacks.get('apply_color_scale')())
 
         # --- Stack Controls ---
@@ -247,6 +268,7 @@ if __name__ == "__main__":
         'exit': lambda: print("Exit"),
         'quit': lambda: print("Quit"),
         'help': lambda: print("Help"),
+        'show_license': lambda: print("Show License"),
         'reset_colors': lambda: print("Reset Colors"),
         'copy_buffer_start': lambda: print("Copy Buffer"),
         'clear_buffer': lambda: print("Clear Buffer"),

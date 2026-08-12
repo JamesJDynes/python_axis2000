@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import h5py
 import numpy as np
 import os
@@ -42,7 +58,17 @@ def read_nexus(filename, channel="None", region="Region 1", one_image=None, map=
                 info['Tree'] = "\n".join(tree_str)
                 
                 # Deduplicate channels and provide fallback
-                info['Channels'] = list(dict.fromkeys(info['Channels']))
+                ch_list = list(dict.fromkeys(info['Channels']))
+                # Prioritize CHAN_17 as default channel if present
+                chan17_matches = [c for c in ch_list if 'chan_17' in c.lower() or 'chan17' in c.lower()]
+                if not chan17_matches:
+                    chan17_matches = [c for c in ch_list if '17' in c]
+                if chan17_matches:
+                    match = chan17_matches[0]
+                    ch_list.remove(match)
+                    ch_list.insert(0, match)
+
+                info['Channels'] = ch_list
                 if not info['Channels']:
                     info['Channels'] = ['Unknown Data']
                     

@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -139,14 +155,23 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
             vmin, vmax = s.get('cmin'), s.get('cmax')
             if vmin is None: vmin = np.nanmin(d)
             if vmax is None: vmax = np.nanmax(d)
-            if not is_thumbnail: AXIS_STATE['cmin'], AXIS_STATE['cmax'] = float(vmin), float(vmax)
+            if not is_thumbnail:
+                AXIS_STATE['cmin'], AXIS_STATE['cmax'] = float(vmin), float(vmax)
+                AXIS_STATE['CMin_Actual'] = float(vmin)
+                AXIS_STATE['CMax_Actual'] = float(vmax)
             
             # Render the image
             cmap = AXIS_STATE.get('cmap', 'gray')
             im = target_ax.imshow(d.T, origin='lower', aspect=aspect_mode, cmap=cmap, interpolation='nearest', extent=extent, vmin=vmin, vmax=vmax)
             
             if not is_thumbnail:
-                target_ax.set_title(s.get('dl', ''))
+                dl_title = s.get('dl', '')
+                scale_str = f"Scale: {vmin:.4g} to {vmax:.4g}"
+                if dl_title:
+                    target_ax.set_title(f"{dl_title}\n[{scale_str}]")
+                else:
+                    target_ax.set_title(f"[{scale_str}]")
+
                 if show_axes:
                     target_ax.set_xlabel(s.get('xl', 'X'))
                     target_ax.set_ylabel(s.get('yl', 'Y'))
@@ -178,6 +203,21 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                 # Add Scalebar if requested
                 if show_scalebar:
                     _draw_scalebar(target_ax, extent, s)
+
+                # Update sidebar CMin / CMax fields
+                ent_cmin = AXIS_STATE.get('ent_cmin')
+                ent_cmax = AXIS_STATE.get('ent_cmax')
+                if ent_cmin and ent_cmax:
+                    try:
+                        ent_cmin.delete(0, tk.END)
+                        fmt_min = "{:.2e}" if (abs(vmin) >= 1000 or (abs(vmin) < 0.001 and vmin != 0)) else "{:.4g}"
+                        ent_cmin.insert(0, fmt_min.format(vmin))
+                        
+                        ent_cmax.delete(0, tk.END)
+                        fmt_max = "{:.2e}" if (abs(vmax) >= 1000 or (abs(vmax) < 0.001 and vmax != 0)) else "{:.4g}"
+                        ent_cmax.insert(0, fmt_max.format(vmax))
+                    except Exception:
+                        pass
 
     # Global Finish
     if is_thumbnail:

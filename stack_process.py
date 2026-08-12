@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 import numpy as np
@@ -482,10 +498,12 @@ class StackProcessDialog(tk.Toplevel):
         # AXB Export (Row 7)
         row7 = tk.Frame(ctrl_frame)
         row7.pack(fill=tk.X, pady=1)
-        self.btn_save_crnt_axb = tk.Button(row7, text="Save Crnt AXB", command=self.save_current_image_axb, width=15, bg="#d1f2eb", font=("Arial", 7))
-        self.btn_save_crnt_axb.pack(side=tk.LEFT, padx=1)
-        self.btn_save_all_axb = tk.Button(row7, text="Save All AXB", command=self.save_all_images_axb, width=15, bg="#d1f2eb", font=("Arial", 7))
-        self.btn_save_all_axb.pack(side=tk.LEFT, padx=1)
+        self.btn_save_crnt_axb = tk.Button(row7, text="Save Crnt AXB", command=self.save_current_image_axb, width=10, bg="#d1f2eb", font=("Arial", 7))
+        self.btn_save_crnt_axb.pack(side=tk.LEFT, padx=1, expand=True, fill=tk.X)
+        self.btn_save_avg_axb = tk.Button(row7, text="Save Avg AXB", command=self.save_range_average_image_axb, width=10, bg="#d1f2eb", font=("Arial", 7, "bold"))
+        self.btn_save_avg_axb.pack(side=tk.LEFT, padx=1, expand=True, fill=tk.X)
+        self.btn_save_all_axb = tk.Button(row7, text="Save All AXB", command=self.save_all_images_axb, width=10, bg="#d1f2eb", font=("Arial", 7))
+        self.btn_save_all_axb.pack(side=tk.LEFT, padx=1, expand=True, fill=tk.X)
 
         spec_frame = tk.Frame(main_frame)
         spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
@@ -532,6 +550,9 @@ class StackProcessDialog(tk.Toplevel):
         else:
             vmin, vmax = None, None
 
+        vmin_disp = vmin if vmin is not None else np.nanmin(img)
+        vmax_disp = vmax if vmax is not None else np.nanmax(img)
+
         self.ax_img.imshow(img.T, origin='lower', aspect='equal', cmap='gray', extent=extent, vmin=vmin, vmax=vmax)
         
         # Set Axis Labels
@@ -541,10 +562,12 @@ class StackProcessDialog(tk.Toplevel):
             self.ax_img.set_xlabel(xl, fontsize=8)
             self.ax_img.set_ylabel(yl, fontsize=8)
             
-            # Update Info Label with pixel size
+            # Update Info Label with pixel size and intensity scale range
             dx = abs(extent[1] - extent[0]) / self.nx
             dy = abs(extent[3] - extent[2]) / self.ny
-            self.lbl_info.config(text=f"Stack: {self.nx}x{self.ny}x{self.nz}\nPixel Size: {dx:.4g} x {dy:.4g}")
+            self.lbl_info.config(text=f"Stack: {self.nx}x{self.ny}x{self.nz}\nPixel Size: {dx:.4g} x {dy:.4g}\nScale: {vmin_disp:.4g} to {vmax_disp:.4g}")
+        else:
+            self.lbl_info.config(text=f"Stack: {self.nx}x{self.ny}x{self.nz}\nScale: {vmin_disp:.4g} to {vmax_disp:.4g}")
         
         # Overlay Mask if present
         if self.current_mask is not None:
@@ -561,7 +584,7 @@ class StackProcessDialog(tk.Toplevel):
             else:
                 print(f"Warning: Mask shape {self.current_mask.shape} does not match image {self.nx}x{self.ny}")
             
-        self.ax_img.set_title(f"Image {self.current_idx + 1}/{self.nz}")
+        self.ax_img.set_title(f"Image {self.current_idx + 1}/{self.nz}  (Scale: {vmin_disp:.4g} to {vmax_disp:.4g})", fontsize=9)
         
         # Apply View Limits (Export Ranges or Zoom)
         params = self.get_export_params()
@@ -1198,6 +1221,39 @@ class StackProcessDialog(tk.Toplevel):
         from axb_save import axb_save
         initial_dir = self.stack_data.get('image_dir') or AXIS_STATE.get('DefPath') or os.getcwd()
         axb_save(data, initialdir=initial_dir)
+
+    def save_range_average_image_axb(self):
+        """Calculates and saves the average image across the energy range specified in Export Range as an AXB file."""
+        cropped = self._get_cropped_data()
+        if not cropped: return
+        
+        cropped_d = cropped['d'] # shape (nx, ny, nz)
+        avg_d = np.mean(cropped_d, axis=2) # average across energy/Z dimension
+        
+        z_min = cropped['z'][0]
+        z_max = cropped['z'][-1]
+        nz_count = len(cropped['z'])
+        
+        base_dl = os.path.basename(self.stack_data.get('dl', 'stack'))
+        name_no_ext = os.path.splitext(base_dl)[0]
+        
+        data = {
+            't': '2d',
+            'd': avg_d,
+            'x': cropped['x'],
+            'y': cropped['y'],
+            'xl': cropped.get('xl', 'X'),
+            'yl': cropped.get('yl', 'Y'),
+            'dl': f"{name_no_ext}_avg_{nz_count}imgs_{z_min:.2f}-{z_max:.2f}eV",
+            'e': float(np.mean(cropped['z']))
+        }
+        
+        from axb_save import axb_save
+        initial_dir = self.stack_data.get('image_dir') or AXIS_STATE.get('DefPath') or os.getcwd()
+        default_filename = f"{name_no_ext}_avg_{z_min:.2f}-{z_max:.2f}eV.axb"
+        saved_file = axb_save(data, initialdir=initial_dir, initialfile=default_filename)
+        if saved_file:
+            messagebox.showinfo("Saved", f"Average image ({nz_count} images, {z_min:.2f} - {z_max:.2f} eV) saved to:\n{saved_file}")
 
     def save_all_images_axb(self):
         """Saves all images in stack as individual AXB files, respecting X/Y export ranges."""

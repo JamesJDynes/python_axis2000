@@ -1,3 +1,19 @@
+# 
+#   This file is part of aXis2000 (Python Version).
+# 
+#   Copyright (C) 2026 James J. Dynes
+# 
+#   aXis2000 is free software: you can redistribute it and/or modify
+#   it under the terms of the GNU General Public License as published by
+#   the Free Software Foundation, either version 3 of the License, or
+#   (at your option) any later version.
+# 
+#   aXis2000 is distributed in the hope that it will be useful,
+#   but WITHOUT ANY WARRANTY; without even the implied warranty of
+#   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#   GNU General Public License for more details <https://www.gnu.org/licenses/>.
+# 
+
 import os
 import numpy as np
 import re
@@ -103,10 +119,35 @@ def en2wvlen(energy, unit_in='eV', unit_out='m'):
 def sf_init(sf_dir=''):
     """Initialize common block for module."""
     global SF_STATE
+    import sys
     
+    # Resolve sf_dir_ candidate paths to find where elements.dat is.
+    candidate_dirs = []
     if sf_dir:
-        SF_STATE['sf_dir_'] = sf_dir
+        candidate_dirs.append(sf_dir)
     
+    if getattr(sys, 'frozen', False):
+        exe_dir = os.path.dirname(sys.executable)
+        candidate_dirs.append(exe_dir)
+        if hasattr(sys, '_MEIPASS'):
+            candidate_dirs.append(sys._MEIPASS)
+            
+    candidate_dirs.append(os.getcwd())
+    
+    # De-duplicate candidate_dirs while preserving order
+    seen = set()
+    candidate_dirs = [x for x in candidate_dirs if x and not (x in seen or seen.add(x))]
+    
+    resolved_dir = None
+    for d in candidate_dirs:
+        if os.path.exists(os.path.join(d, 'elements.dat')):
+            resolved_dir = d
+            break
+            
+    if not resolved_dir:
+        resolved_dir = candidate_dirs[0] if candidate_dirs else ''
+        
+    SF_STATE['sf_dir_'] = resolved_dir
     SF_STATE['sf_ext_'] = '.nff'
     
     if not SF_STATE['el_names_']:
