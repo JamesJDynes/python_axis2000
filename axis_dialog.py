@@ -60,14 +60,14 @@ class AxisDialog(tk.Frame):
         col1 = tk.Frame(main_frame)
         col1.pack(side=tk.LEFT, fill=tk.Y, padx=2)
         
-        self.fig_yz = plt.Figure(figsize=(1.4, 2.8))
-        self.fig_yz.subplots_adjust(left=0.35, right=0.95, top=0.92, bottom=0.15)
+        self.fig_yz = plt.Figure(figsize=(1.2, 3.2))
+        self.fig_yz.subplots_adjust(left=0.15, right=0.98, top=0.98, bottom=0.08)
         self.ax_yz = self.fig_yz.add_subplot(111)
         self.canvas_yz = FigureCanvasTkAgg(self.fig_yz, master=col1)
-        self.canvas_yz.get_tk_widget().pack()
+        self.canvas_yz.get_tk_widget().pack(fill=tk.Y, expand=True)
         
         info_frame = tk.Frame(col1, pady=2) # Reduced padding
-        info_frame.pack(fill=tk.X)
+        info_frame.pack(fill=tk.X, pady=(5, 0))
         
         # Cursor Info
         cursor_info_frame = tk.LabelFrame(info_frame, text="Cursor")
@@ -110,40 +110,42 @@ class AxisDialog(tk.Frame):
         plot_frame.pack(fill=tk.BOTH, expand=True)
         
         self.fig_main = plt.Figure(figsize=(3.6, 2.8))
-        self.fig_main.subplots_adjust(left=0.15, right=0.92, top=0.92, bottom=0.15)
+        self.fig_main.subplots_adjust(left=0.08, right=0.98, top=0.98, bottom=0.08)
         self.ax_main = self.fig_main.add_subplot(111)
         self.canvas_main = FigureCanvasTkAgg(self.fig_main, master=plot_frame)
         self.canvas_main.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         
         # Colorbar Frame (Right of Plot)
-        cbar_frame = tk.Frame(plot_frame, width=60)
-        cbar_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5)
+        cbar_frame = tk.Frame(plot_frame, width=65)
+        cbar_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=2)
         
-        # Max Value Entry (Larger)
-        self.ent_cmax_v = tk.Entry(cbar_frame, width=12, font=("Arial", 10))
-        self.ent_cmax_v.pack(side=tk.TOP, pady=5)
+        # Max Label & Entry Box
+        tk.Label(cbar_frame, text="Max", font=("Arial", 8, "bold")).pack(side=tk.TOP, anchor='c')
+        self.ent_cmax_v = tk.Entry(cbar_frame, width=10, font=("Arial", 9))
+        self.ent_cmax_v.pack(side=tk.TOP, pady=(0, 2))
         self.ent_cmax_v.bind('<Return>', lambda e: self.callbacks.get('apply_color_scale')())
         
         # Gradient Bar
-        self.canvas_cbar = tk.Canvas(cbar_frame, width=20, bg='white', bd=1, relief=tk.SUNKEN)
+        self.canvas_cbar = tk.Canvas(cbar_frame, width=18, bg='white', bd=1, relief=tk.SUNKEN)
         self.canvas_cbar.pack(side=tk.TOP, fill=tk.Y, expand=True, pady=2)
         self.canvas_cbar.bind('<Configure>', self._redraw_gradient)
         
-        # Reset Scale Button (Bottom)
-        self.btn_reset_scale = tk.Button(cbar_frame, text="Reset", font=("Arial", 8, "bold"), command=lambda: self.callbacks.get('reset_color_scale')())
-        self.btn_reset_scale.pack(side=tk.BOTTOM, pady=(0, 2))
-
-        # Min Value Entry (Larger)
-        self.ent_cmin_v = tk.Entry(cbar_frame, width=12, font=("Arial", 10))
-        self.ent_cmin_v.pack(side=tk.BOTTOM, pady=2)
+        # Min Entry Box & Label
+        self.ent_cmin_v = tk.Entry(cbar_frame, width=10, font=("Arial", 9))
+        self.ent_cmin_v.pack(side=tk.TOP, pady=(2, 0))
         self.ent_cmin_v.bind('<Return>', lambda e: self.callbacks.get('apply_color_scale')())
+        tk.Label(cbar_frame, text="Min", font=("Arial", 8, "bold")).pack(side=tk.TOP, anchor='c')
 
-        # --- X-Profile Plot (Directly under main plot x-axis legend) ---
-        self.fig_xz = plt.Figure(figsize=(3.6, 0.9))
-        self.fig_xz.subplots_adjust(left=0.15, right=0.92, top=0.92, bottom=0.35)
+        # Reset Scale Button
+        self.btn_reset_scale = tk.Button(cbar_frame, text="Reset", font=("Arial", 8, "bold"), command=lambda: self.callbacks.get('reset_color_scale')())
+        self.btn_reset_scale.pack(side=tk.TOP, pady=(4, 2))
+
+        # --- X-Profile Plot (Directly under main plot x-axis) ---
+        self.fig_xz = plt.Figure(figsize=(3.6, 0.55))
+        self.fig_xz.subplots_adjust(left=0.08, right=0.98, top=0.95, bottom=0.05)
         self.ax_xz = self.fig_xz.add_subplot(111)
         self.canvas_xz = FigureCanvasTkAgg(self.fig_xz, master=col2)
-        self.canvas_xz.get_tk_widget().pack(fill=tk.X, pady=(2, 4))
+        self.canvas_xz.get_tk_widget().pack(fill=tk.X, pady=(0, 2))
 
         # --- Stack Controls ---
         self.stack_frame = tk.Frame(col2)

@@ -1298,11 +1298,9 @@ class AxisAppMixin2:
             if ax_main:
                 ax_xz.set_xlim(ax_main.get_xlim())
             else:
-                ax_xz.set_xlim(x_axis[0], x_axis[-1])
+                ax_xz.set_xlim(min(x_axis[0], x_axis[-1]), max(x_axis[0], x_axis[-1]))
                 
-            ax_xz.set_xlabel(data.get('xl', 'X'), fontsize=8)
-            ax_xz.set_ylabel('Intensity', fontsize=8)
-            ax_xz.tick_params(labelsize=8)
+            ax_xz.tick_params(left=False, labelleft=False, bottom=False, labelbottom=False)
             ax_xz.grid(True, alpha=0.3)
             canvas_xz.draw_idle()
 
@@ -1316,11 +1314,9 @@ class AxisAppMixin2:
             if ax_main:
                 ax_yz.set_ylim(ax_main.get_ylim())
             else:
-                ax_yz.set_ylim(y_axis[0], y_axis[-1])
+                ax_yz.set_ylim(min(y_axis[0], y_axis[-1]), max(y_axis[0], y_axis[-1]))
                 
-            ax_yz.set_ylabel(data.get('yl', 'Y'), fontsize=8)
-            ax_yz.set_xlabel('Intensity', fontsize=8)
-            ax_yz.tick_params(labelsize=8)
+            ax_yz.tick_params(left=False, labelleft=False, bottom=False, labelbottom=False)
             ax_yz.grid(True, alpha=0.3)
             canvas_yz.draw_idle()
 
