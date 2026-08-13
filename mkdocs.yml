@@ -36,6 +36,7 @@ nav:
       - Stack Processing: stack_processing.md
       - Alignment & Drift Correction: alignment_guide.md
       - Image Repair & Cleaning: image_repair.md
+      - Filters & Smoothing: filters_and_smoothing.md
   - Advanced Analysis:
       - PCA & Cluster Analysis: pca_ca_analysis.md
   - Technical Reference:

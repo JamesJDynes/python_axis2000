@@ -31,6 +31,7 @@ except ImportError:
     Image = None
 
 from axis_com import AXIS_STATE, BUFFER_COLORS
+FERRIHYDRITE_COLOR = '#8B3103'
 from plotbuf import PlotBuf
 from ax_overplot import OverplotDialog
 from ax_spectra_ops import SpectraOpsDialog
@@ -1207,17 +1208,161 @@ class AxisAppMixin2:
             if not (x_min <= event.xdata <= x_max and y_min <= event.ydata <= y_max):
                 return
 
-        # Always set reference point for distance/difference calculation on any image click
-        z_val = 0.0
-        z_text = self.dialog.cursor_z.cget("text")
-        if z_text.strip(): 
-            try: z_val = float(z_text)
-            except: pass
-        AXIS_STATE['cursor_ref_pos'] = (event.xdata, event.ydata, z_val)
-        log(f"Reference point set: X={event.xdata:.4f}, Y={event.ydata:.4f}, Z={z_val:.4f}")
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        cur_data = AXIS_STATE.get('Data', [])[cur_buf] if 'Data' in AXIS_STATE else None
 
         # Update X and Y intensity profile boxes & cursor displays
         self._update_profiles(event.xdata, event.ydata)
+
+        # Retrieve current snapped coordinates from cursor labels
+        z_val = 0.0
+        if hasattr(self, 'dialog') and hasattr(self.dialog, 'cursor_z'):
+            try:
+                txt_z = self.dialog.cursor_z.cget("text")
+                if isinstance(txt_z, str) and txt_z.strip():
+                    z_val = float(txt_z)
+            except Exception:
+                pass
+
+        x_val = event.xdata
+        if hasattr(self, 'dialog') and hasattr(self.dialog, 'cursor_x'):
+            try:
+                txt_x = self.dialog.cursor_x.cget("text")
+                if isinstance(txt_x, str) and txt_x.strip():
+                    x_val = float(txt_x)
+            except Exception:
+                pass
+
+        y_val = event.ydata
+        if hasattr(self, 'dialog') and hasattr(self.dialog, 'cursor_y'):
+            try:
+                txt_y = self.dialog.cursor_y.cget("text")
+                if isinstance(txt_y, str) and txt_y.strip():
+                    y_val = float(txt_y)
+            except Exception:
+                pass
+
+        ref_pos = AXIS_STATE.get('cursor_ref_pos')
+        is_frozen = AXIS_STATE.get('diff_frozen', False)
+
+        # Helper to clear previous drawn graphics on ax_main
+        old_line = AXIS_STATE.get('diff_line')
+        if old_line:
+            try: old_line.remove()
+            except Exception: pass
+            AXIS_STATE['diff_line'] = None
+
+        old_spec_artists = AXIS_STATE.get('spec_seg_artists', [])
+        for art in old_spec_artists:
+            try: art.remove()
+            except Exception: pass
+        AXIS_STATE['spec_seg_artists'] = []
+
+        if ref_pos is None or is_frozen:
+            # --- Click 1 OR Click 3 (Unfreeze & set new Point 1) ---
+            if AXIS_STATE.get('canvas_main'):
+                AXIS_STATE['canvas_main'].draw_idle()
+
+            AXIS_STATE['cursor_ref_pos'] = (x_val, y_val, z_val)
+            AXIS_STATE['cursor_point2_pos'] = None
+            AXIS_STATE['diff_frozen'] = False
+            AXIS_STATE['frozen_diff'] = None
+
+            if hasattr(self, 'dialog'):
+                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text="0.0000")
+                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text="0.0000")
+                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text="0.0000")
+
+            log(f"Point 1 reference set: X={x_val:.4f}, Y={y_val:.4f}, Z={z_val:.4f}")
+
+        else:
+            # --- Click 2: Set Point 2, calculate difference, freeze display & draw graphics ---
+            rx, ry, rz = ref_pos
+            dx = x_val - rx
+            dy = y_val - ry
+            dz = z_val - rz
+
+            AXIS_STATE['cursor_point2_pos'] = (x_val, y_val, z_val)
+            AXIS_STATE['diff_frozen'] = True
+            AXIS_STATE['frozen_diff'] = (dx, dy, dz)
+
+            if hasattr(self, 'dialog'):
+                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
+                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
+                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
+
+            if ax:
+                if cur_data and isinstance(cur_data, dict) and cur_data.get('t') == '1d':
+                    # --- 1D Spectrum: Highlight sub-segment in BLACK & display P1/P2 callouts ---
+                    x_axis = np.array(cur_data.get('x', []))
+                    d_arr = np.array(cur_data.get('d', []))
+                    if len(x_axis) > 0 and len(d_arr) == len(x_axis):
+                        ix1 = int(np.clip((np.abs(x_axis - rx)).argmin(), 0, len(x_axis) - 1))
+                        ix2 = int(np.clip((np.abs(x_axis - x_val)).argmin(), 0, len(x_axis) - 1))
+                        i_start, i_end = min(ix1, ix2), max(ix1, ix2)
+
+                        sub_x = x_axis[i_start : i_end + 1]
+                        sub_d = d_arr[i_start : i_end + 1]
+
+                        artists = []
+                        # Black segment overlay line
+                        seg_line, = ax.plot(sub_x, sub_d, color='black', linewidth=2.5, zorder=10)
+                        artists.append(seg_line)
+
+                        # End point markers
+                        p1_m, = ax.plot([rx], [rz], 'o', color='black', markersize=6.0, zorder=11)
+                        p2_m, = ax.plot([x_val], [z_val], 'o', color='black', markersize=6.0, zorder=11)
+                        artists.extend([p1_m, p2_m])
+
+                        # Helper to compute smart callout offsets so text stays inside plot bounds
+                        def _make_callout(ax, label, x_pt, z_pt):
+                            xlim = sorted(ax.get_xlim()); ylim = sorted(ax.get_ylim())
+                            x_min, x_max = xlim[0], xlim[1]
+                            y_min, y_max = ylim[0], ylim[1]
+                            dx_span = x_max - x_min if x_max != x_min else 1.0
+                            dy_span = y_max - y_min if y_max != y_min else 1.0
+                            
+                            ha = 'right' if (x_pt - x_min) / dx_span > 0.65 else 'left'
+                            off_x = -10 if ha == 'right' else 10
+                            
+                            va = 'top' if (z_pt - y_min) / dy_span > 0.70 else 'bottom'
+                            off_y = -10 if va == 'top' else 10
+                            
+                            return ax.annotate(
+                                f"{label}: {x_pt:.2f}, {z_pt:.4f}",
+                                xy=(x_pt, z_pt),
+                                xytext=(off_x, off_y),
+                                textcoords="offset points",
+                                ha=ha,
+                                va=va,
+                                fontsize=8,
+                                fontweight="bold",
+                                bbox=dict(boxstyle="round,pad=0.25", fc="yellow", ec="darkorange", alpha=0.9),
+                                zorder=12
+                            )
+
+                        txt1 = _make_callout(ax, "P1", rx, rz)
+                        txt2 = _make_callout(ax, "P2", x_val, z_val)
+                        artists.extend([txt1, txt2])
+                        AXIS_STATE['spec_seg_artists'] = artists
+                else:
+                    # --- 2D Image: Draw ORANGE line between P1 and P2 ---
+                    line_art, = ax.plot(
+                        [rx, x_val], 
+                        [ry, y_val], 
+                        color='orange', 
+                        linestyle='-', 
+                        linewidth=2.0, 
+                        marker='o', 
+                        markersize=5.0, 
+                        zorder=10
+                    )
+                    AXIS_STATE['diff_line'] = line_art
+
+                if AXIS_STATE.get('canvas_main'):
+                    AXIS_STATE['canvas_main'].draw_idle()
+
+            log(f"Point 2 set: X={x_val:.4f}, Y={y_val:.4f}, Z={z_val:.4f}. Frozen diff: dX={dx:.4f}, dY={dy:.4f}, dZ={dz:.4f}")
 
         # Extract spectrum ONLY if current active buffer is actually a stack slice/map
         cur_buf = AXIS_STATE.get('CurBuf', 1)
@@ -1298,7 +1443,60 @@ class AxisAppMixin2:
         canvas_xz = AXIS_STATE.get('canvas_xz')
         canvas_yz = AXIS_STATE.get('canvas_yz')
 
-        if not data or not isinstance(data, dict) or data.get('t') != '2d':
+        if not data or not isinstance(data, dict):
+            if ax_xz and canvas_xz:
+                ax_xz.clear()
+                canvas_xz.draw_idle()
+            if ax_yz and canvas_yz:
+                ax_yz.clear()
+                canvas_yz.draw_idle()
+            return
+
+        if data.get('t') == '1d':
+            if ax_xz and canvas_xz:
+                ax_xz.clear()
+                canvas_xz.draw_idle()
+            if ax_yz and canvas_yz:
+                ax_yz.clear()
+                canvas_yz.draw_idle()
+
+            d = np.array(data.get('d', []))
+            x_axis = np.array(data.get('x', []))
+            if len(d) > 0 and len(x_axis) > 0 and len(d) == len(x_axis):
+                nx = len(x_axis)
+                if x_click is None:
+                    x_click = (x_axis[0] + x_axis[-1]) / 2.0
+                
+                x_idx = int(np.clip((np.abs(x_axis - x_click)).argmin(), 0, nx - 1))
+                x_val = float(x_axis[x_idx])
+                z_val = float(d[x_idx])
+                y_val = float(y_click) if y_click is not None else z_val
+
+                # Update Cursor UI Labels if dialog is available
+                if hasattr(self, 'dialog'):
+                    if hasattr(self.dialog, 'cursor_x'): self.dialog.cursor_x.config(text=f"{x_val:.4f}")
+                    if hasattr(self.dialog, 'cursor_y'): self.dialog.cursor_y.config(text=f"{y_val:.4f}")
+                    if hasattr(self.dialog, 'cursor_z'): self.dialog.cursor_z.config(text=f"{z_val:.4f}")
+
+                    # Update Difference UI Labels: frozen or dynamic
+                    if AXIS_STATE.get('diff_frozen') and AXIS_STATE.get('frozen_diff') is not None:
+                        fdx, fdy, fdz = AXIS_STATE['frozen_diff']
+                        if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{fdx:.4f}")
+                        if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{fdy:.4f}")
+                        if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{fdz:.4f}")
+                    else:
+                        ref_pos = AXIS_STATE.get('cursor_ref_pos')
+                        if ref_pos and len(ref_pos) == 3:
+                            rx, ry, rz = ref_pos
+                            dx = x_val - rx
+                            dy = y_val - ry
+                            dz = z_val - rz
+                            if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
+                            if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
+                            if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
+            return
+
+        if data.get('t') != '2d':
             if ax_xz and canvas_xz:
                 ax_xz.clear()
                 canvas_xz.draw_idle()
@@ -1328,16 +1526,22 @@ class AxisAppMixin2:
             if hasattr(self.dialog, 'cursor_y'): self.dialog.cursor_y.config(text=f"{y_val:.4f}")
             if hasattr(self.dialog, 'cursor_z'): self.dialog.cursor_z.config(text=f"{z_val:.4f}")
 
-            # Update Difference UI Labels if reference point is set
-            ref_pos = AXIS_STATE.get('cursor_ref_pos')
-            if ref_pos and len(ref_pos) == 3:
-                rx, ry, rz = ref_pos
-                dx = x_val - rx
-                dy = y_val - ry
-                dz = z_val - rz
-                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
-                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
-                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
+            # Update Difference UI Labels: frozen or dynamic
+            if AXIS_STATE.get('diff_frozen') and AXIS_STATE.get('frozen_diff') is not None:
+                fdx, fdy, fdz = AXIS_STATE['frozen_diff']
+                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{fdx:.4f}")
+                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{fdy:.4f}")
+                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{fdz:.4f}")
+            else:
+                ref_pos = AXIS_STATE.get('cursor_ref_pos')
+                if ref_pos and len(ref_pos) == 3:
+                    rx, ry, rz = ref_pos
+                    dx = x_val - rx
+                    dy = y_val - ry
+                    dz = z_val - rz
+                    if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
+                    if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
+                    if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
 
         # Compute exact shrunken image plot box bounds from ax_main
         left_frac, width_frac, bottom_frac_yz, height_frac_yz = None, None, None, None

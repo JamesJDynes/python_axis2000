@@ -14,6 +14,7 @@ If you are a new user, start with the [Getting Started](getting_started.md) guid
 *   **[Stack Processing](stack_processing.md)**: Learn how to load data and convert transmitted intensity to Optical Density (OD).
 *   **[Alignment](alignment_guide.md)**: Correct for sample drift during long acquisitions using sub-pixel tracking.
 *   **[Image Repair](image_repair.md)**: Clean up artifacts, "zits," and line noise in your raw data.
+*   **[Filters & Smoothing](filters_and_smoothing.md)**: Comparison of Point-binning, Savitzky-Golay, Median, and Lee filtering methods.
 
 ### 🧪 Advanced Analysis
 *   **[PCA & Cluster Analysis](pca_ca_analysis.md)**: Decompose complex hyperspectral stacks into chemical components.

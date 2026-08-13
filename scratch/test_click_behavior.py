@@ -50,6 +50,9 @@ class TestClickBehavior(unittest.TestCase):
         event = MagicMock()
         event.xdata = 3.0
         event.ydata = 4.0
+        event.inaxes = MagicMock()
+        event.inaxes.get_xlim.return_value = (0.0, 10.0)
+        event.inaxes.get_ylim.return_value = (0.0, 10.0)
         AXIS_STATE['ax_main'] = event.inaxes
 
         # Simulate click
@@ -89,6 +92,9 @@ class TestClickBehavior(unittest.TestCase):
         event = MagicMock()
         event.xdata = 2.0
         event.ydata = 5.0
+        event.inaxes = MagicMock()
+        event.inaxes.get_xlim.return_value = (0.0, 10.0)
+        event.inaxes.get_ylim.return_value = (0.0, 10.0)
         AXIS_STATE['ax_main'] = event.inaxes
 
         # Simulate click

@@ -53,6 +53,12 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
             target_ax = fig.add_subplot(111)
             AXIS_STATE['ax_main'] = target_ax
             target_canvas = AXIS_STATE['canvas_main']
+            
+            # Reset difference line artist reference and state when changing/replotting buffer
+            AXIS_STATE['diff_line'] = None
+            AXIS_STATE['diff_frozen'] = False
+            AXIS_STATE['frozen_diff'] = None
+            AXIS_STATE['cursor_ref_pos'] = None
     except (KeyError, IndexError, AttributeError):
         return
 
