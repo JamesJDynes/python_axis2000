@@ -1199,6 +1199,14 @@ class AxisAppMixin2:
                     if AXIS_STATE['overplot_current_idx'] < len(buffers): messagebox.showinfo("Next", "Click MIN/MAX.")
                     else: AXIS_STATE['overplot_mode'] = None; messagebox.showinfo("Done", "Complete.")
             return
+        # Check cursor inside image data plot bounds
+        ax = AXIS_STATE.get('ax_main')
+        if ax:
+            xlim = ax.get_xlim(); ylim = ax.get_ylim()
+            x_min, x_max = sorted(xlim); y_min, y_max = sorted(ylim)
+            if not (x_min <= event.xdata <= x_max and y_min <= event.ydata <= y_max):
+                return
+
         # Always set reference point for distance/difference calculation on any image click
         z_val = 0.0
         z_text = self.dialog.cursor_z.cget("text")
@@ -1234,9 +1242,47 @@ class AxisAppMixin2:
 
     def _on_mouse_move(self, event):
         """Dynamic hover update for X/Y intensity profiles when moving mouse over main plot."""
-        if event.inaxes != AXIS_STATE.get('ax_main'): return
-        if event.xdata is not None and event.ydata is not None:
-            self._update_profiles(event.xdata, event.ydata)
+        ax = AXIS_STATE.get('ax_main')
+        vline = AXIS_STATE.get('cursor_vline')
+        hline = AXIS_STATE.get('cursor_hline')
+
+        # Dynamically attach crosshair lines if missing or re-created
+        if ax and (vline is None or hline is None or getattr(vline, 'axes', None) != ax):
+            vline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
+            hline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
+            AXIS_STATE['cursor_vline'] = vline
+            AXIS_STATE['cursor_hline'] = hline
+
+        if event.inaxes != ax or event.xdata is None or event.ydata is None:
+            if vline and vline.get_visible(): 
+                vline.set_visible(False)
+                if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
+            if hline and hline.get_visible(): 
+                hline.set_visible(False)
+                if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
+            return
+
+        if ax:
+            xlim = ax.get_xlim(); ylim = ax.get_ylim()
+            x_min, x_max = sorted(xlim); y_min, y_max = sorted(ylim)
+            if not (x_min <= event.xdata <= x_max and y_min <= event.ydata <= y_max):
+                if vline and vline.get_visible(): 
+                    vline.set_visible(False)
+                    if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
+                if hline and hline.get_visible(): 
+                    hline.set_visible(False)
+                    if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
+                return
+
+            # Confined inside image bounds: set line segment data clipped strictly to xlim and ylim!
+            if vline and hline:
+                vline.set_data([event.xdata, event.xdata], [y_min, y_max])
+                hline.set_data([x_min, x_max], [event.ydata, event.ydata])
+                vline.set_visible(True)
+                hline.set_visible(True)
+                if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
+
+        self._update_profiles(event.xdata, event.ydata)
 
     def _update_profiles(self, x_click=None, y_click=None):
         """
@@ -1293,6 +1339,69 @@ class AxisAppMixin2:
                 if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
                 if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
 
+        # Compute exact shrunken image plot box bounds from ax_main
+        left_frac, width_frac, bottom_frac_yz, height_frac_yz = None, None, None, None
+        x0_yz = 0.05
+        if ax_main and hasattr(ax_main, 'figure') and ax_main.figure:
+            try:
+                canvas_main = AXIS_STATE.get('canvas_main')
+                canvas_xz = AXIS_STATE.get('canvas_xz')
+                canvas_yz = AXIS_STATE.get('canvas_yz')
+                
+                if canvas_main:
+                    canvas_main.draw()
+                
+                box = ax_main.get_window_extent()
+                fig_w = ax_main.figure.bbox.width
+                fig_h = ax_main.figure.bbox.height
+
+                if fig_w > 0 and fig_h > 0 and box.width > 0 and box.height > 0:
+                    left_frac = box.x0 / fig_w
+                    width_frac = box.width / fig_w
+
+                    gap_y_px = 25.0
+                    if canvas_main and canvas_xz:
+                        main_widget_y = canvas_main.get_tk_widget().winfo_rooty()
+                        screen_y_bottom = main_widget_y + (fig_h - box.y0)
+                        
+                        xz_widget = canvas_xz.get_tk_widget()
+                        xz_widget_y = xz_widget.winfo_rooty()
+                        xz_widget_h = xz_widget.winfo_height()
+                        
+                        xz_top_px = xz_widget_y + (xz_widget_h * 0.10)
+                        gap_y_px = max(10.0, xz_top_px - screen_y_bottom)
+
+                    if canvas_main and canvas_yz:
+                        main_widget = canvas_main.get_tk_widget()
+                        yz_widget = canvas_yz.get_tk_widget()
+                        
+                        main_widget_x = main_widget.winfo_rootx()
+                        main_widget_y = main_widget.winfo_rooty()
+                        
+                        screen_x_left = main_widget_x + box.x0
+                        screen_y_top = main_widget_y + (fig_h - box.y1)
+                        screen_y_bottom = main_widget_y + (fig_h - box.y0)
+
+                        yz_widget_x = yz_widget.winfo_rootx()
+                        yz_widget_w = yz_widget.winfo_width()
+                        yz_widget_y = yz_widget.winfo_rooty()
+                        yz_widget_h = yz_widget.winfo_height()
+
+                        if yz_widget_h > 0:
+                            yz_top_px = screen_y_top - yz_widget_y
+                            yz_bottom_px = screen_y_bottom - yz_widget_y
+
+                            bottom_frac_yz = (yz_widget_h - yz_bottom_px) / yz_widget_h
+                            height_frac_yz = (yz_bottom_px - yz_top_px) / yz_widget_h
+
+                        if yz_widget_w > 0:
+                            x1_target_px = screen_x_left - gap_y_px
+                            x1_target_frac = (x1_target_px - yz_widget_x) / yz_widget_w
+                            width_frac_yz = 0.80
+                            x0_yz = max(0.02, x1_target_frac - width_frac_yz)
+            except Exception:
+                pass
+
         # --- Render X-Profile (Horizontal cut along row y_idx) ---
         if ax_xz and canvas_xz:
             ax_xz.clear()
@@ -1307,6 +1416,10 @@ class AxisAppMixin2:
                 
             ax_xz.tick_params(left=False, labelleft=False, bottom=False, labelbottom=False)
             ax_xz.grid(True, alpha=0.3)
+            
+            if left_frac is not None and width_frac is not None:
+                ax_xz.set_position([left_frac, 0.10, width_frac, 0.82])
+                
             canvas_xz.draw_idle()
 
         # --- Render Y-Profile (Vertical cut along column x_idx) ---
@@ -1323,6 +1436,10 @@ class AxisAppMixin2:
                 
             ax_yz.tick_params(left=False, labelleft=False, bottom=False, labelbottom=False)
             ax_yz.grid(True, alpha=0.3)
+            
+            if bottom_frac_yz is not None and height_frac_yz is not None:
+                ax_yz.set_position([x0_yz, bottom_frac_yz, 0.80, height_frac_yz])
+                
             canvas_yz.draw_idle()
 
     def _on_zoom_select(self, eclick, erelease):

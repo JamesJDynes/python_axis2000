@@ -85,6 +85,7 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
     def __init__(self, master):
         self.master = master
         AXIS_STATE['master'] = master
+        AXIS_STATE['app_instance'] = self
         
         AXIS_STATE['option_vars']['Axes'] = tk.BooleanVar(value=True)
         AXIS_STATE['option_vars']['Symbols'] = tk.BooleanVar(value=False)
@@ -153,6 +154,9 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
         AXIS_STATE['ent_xmax'] = self.dialog.ent_xmax
         AXIS_STATE['ent_ymin'] = self.dialog.ent_ymin
         AXIS_STATE['ent_ymax'] = self.dialog.ent_ymax
+        # Color Scale Widgets
+        AXIS_STATE['ent_cmin'] = self.dialog.ent_cmin_v
+        AXIS_STATE['ent_cmax'] = self.dialog.ent_cmax_v
         # Profile Widgets
         AXIS_STATE['fig_yz'] = self.dialog.fig_yz
         AXIS_STATE['ax_yz'] = self.dialog.ax_yz
@@ -167,7 +171,10 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
     def _init_cursor(self):
         ax = AXIS_STATE.get('ax_main')
         if ax:
-            AXIS_STATE['mpl_cursor'] = Cursor(ax, useblit=True, color='red', linewidth=1)
+            vline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
+            hline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
+            AXIS_STATE['cursor_vline'] = vline
+            AXIS_STATE['cursor_hline'] = hline
 
     def _update_buffer_labels(self):
         listbox = AXIS_STATE.get('buffer_list_widget')

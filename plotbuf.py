@@ -168,11 +168,8 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
             
             if not is_thumbnail:
                 dl_title = s.get('dl', '')
-                scale_str = f"Scale: {vmin:.4g} to {vmax:.4g}"
                 if dl_title:
-                    target_ax.set_title(f"{dl_title}\n[{scale_str}]")
-                else:
-                    target_ax.set_title(f"[{scale_str}]")
+                    target_ax.set_title(dl_title)
 
                 if show_axes:
                     target_ax.set_xlabel(s.get('xl', 'X'))
