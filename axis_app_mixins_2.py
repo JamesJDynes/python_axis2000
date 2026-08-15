@@ -1851,66 +1851,56 @@ class AxisAppMixin2:
 
         # Compute exact shrunken image plot box bounds from ax_main
         left_frac, width_frac, bottom_frac_yz, height_frac_yz = None, None, None, None
-        x0_yz = 0.05
+        x0_yz = 0.15
         if ax_main and hasattr(ax_main, 'figure') and ax_main.figure:
             try:
                 canvas_main = AXIS_STATE.get('canvas_main')
                 canvas_xz = AXIS_STATE.get('canvas_xz')
                 canvas_yz = AXIS_STATE.get('canvas_yz')
                 
-                if canvas_main:
-                    canvas_main.draw()
-                
                 box = ax_main.get_window_extent()
-                fig_w = ax_main.figure.bbox.width
-                fig_h = ax_main.figure.bbox.height
+                fig_w = float(ax_main.figure.bbox.width)
+                fig_h = float(ax_main.figure.bbox.height)
 
                 if fig_w > 0 and fig_h > 0 and box.width > 0 and box.height > 0:
-                    left_frac = box.x0 / fig_w
-                    width_frac = box.width / fig_w
-
-                    gap_y_px = 25.0
-                    if canvas_main and canvas_xz:
-                        main_widget_y = canvas_main.get_tk_widget().winfo_rooty()
-                        screen_y_bottom = main_widget_y + (fig_h - box.y0)
-                        
-                        xz_widget = canvas_xz.get_tk_widget()
-                        xz_widget_y = xz_widget.winfo_rooty()
-                        xz_widget_h = xz_widget.winfo_height()
-                        
-                        xz_top_px = xz_widget_y + (xz_widget_h * 0.10)
-                        gap_y_px = max(10.0, xz_top_px - screen_y_bottom)
+                    left_frac = float(box.x0 / fig_w)
+                    width_frac = float(box.width / fig_w)
 
                     if canvas_main and canvas_yz:
-                        main_widget = canvas_main.get_tk_widget()
-                        yz_widget = canvas_yz.get_tk_widget()
+                        h_main = float(canvas_main.get_tk_widget().winfo_height())
+                        h_yz = float(canvas_yz.get_tk_widget().winfo_height())
                         
-                        main_widget_x = main_widget.winfo_rootx()
-                        main_widget_y = main_widget.winfo_rooty()
-                        
-                        screen_x_left = main_widget_x + box.x0
-                        screen_y_top = main_widget_y + (fig_h - box.y1)
-                        screen_y_bottom = main_widget_y + (fig_h - box.y0)
-
-                        yz_widget_x = yz_widget.winfo_rootx()
-                        yz_widget_w = yz_widget.winfo_width()
-                        yz_widget_y = yz_widget.winfo_rooty()
-                        yz_widget_h = yz_widget.winfo_height()
-
-                        if yz_widget_h > 0:
-                            yz_top_px = screen_y_top - yz_widget_y
-                            yz_bottom_px = screen_y_bottom - yz_widget_y
-
-                            bottom_frac_yz = (yz_widget_h - yz_bottom_px) / yz_widget_h
-                            height_frac_yz = (yz_bottom_px - yz_top_px) / yz_widget_h
-
-                        if yz_widget_w > 0:
-                            x1_target_px = screen_x_left - gap_y_px
-                            x1_target_frac = (x1_target_px - yz_widget_x) / yz_widget_w
-                            width_frac_yz = 0.80
-                            x0_yz = max(0.02, x1_target_frac - width_frac_yz)
+                        if h_main > 0 and h_yz > 0:
+                            # Normalized vertical bounds of ax_main inside fig_main (0 at bottom, 1 at top)
+                            norm_y0 = float(box.y0 / fig_h)
+                            norm_y1 = float(box.y1 / fig_h)
+                            
+                            # Convert to pixels relative to top of widget container
+                            top_px = (1.0 - norm_y1) * h_main
+                            bottom_px = (1.0 - norm_y0) * h_main
+                            
+                            # Map to canvas_yz normalized figure coordinates
+                            top_frac_yz = top_px / h_yz
+                            bottom_frac_yz_raw = bottom_px / h_yz
+                            
+                            b_yz = 1.0 - bottom_frac_yz_raw
+                            h_yz_frac = bottom_frac_yz_raw - top_frac_yz
+                            
+                            # Clamp strictly so it can NEVER shrink to 0 or go off-screen on Mac or extreme aspect ratios
+                            b_yz = float(np.clip(b_yz, 0.05, 0.80))
+                            h_yz_frac = float(np.clip(h_yz_frac, 0.12, 0.92 - b_yz))
+                            
+                            bottom_frac_yz = b_yz
+                            height_frac_yz = h_yz_frac
+                        else:
+                            bottom_frac_yz = 0.08
+                            height_frac_yz = 0.88
+                    else:
+                        bottom_frac_yz = 0.08
+                        height_frac_yz = 0.88
             except Exception:
-                pass
+                bottom_frac_yz = 0.08
+                height_frac_yz = 0.88
 
         # --- Render X-Profile (Horizontal cut along row y_idx) ---
         if ax_xz and canvas_xz:

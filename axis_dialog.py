@@ -60,8 +60,8 @@ class AxisDialog(tk.Frame):
         col1 = tk.Frame(main_frame)
         col1.pack(side=tk.LEFT, fill=tk.Y, padx=2)
         
-        self.fig_yz = plt.Figure(figsize=(1.2, 2.8))
-        self.fig_yz.subplots_adjust(left=0.15, right=0.98, top=0.98, bottom=0.08)
+        self.fig_yz = plt.Figure(figsize=(1.4, 2.8))
+        self.fig_yz.subplots_adjust(left=0.12, right=0.95, top=0.96, bottom=0.08)
         self.ax_yz = self.fig_yz.add_subplot(111)
         self.canvas_yz = FigureCanvasTkAgg(self.fig_yz, master=col1)
         self.canvas_yz.get_tk_widget().pack(fill=tk.Y, expand=True)
