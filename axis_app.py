@@ -504,8 +504,9 @@ class Axis2000App(AxisAppMixin1, AxisAppMixin2):
             
         menu.post(event.x_root, event.y_root)
 
-    def _open_help(self):
-        messagebox.showinfo("Help", "aXis2000 Python Port\n- Use File/Stacks to load data.\n- Click thumbnails to switch buffers.\n- Use Write to export results.")
+    def _open_help(self, doc_name="index.md", anchor=None):
+        from ax_help import open_help
+        open_help(doc_name, anchor)
 
     def _open_nexus_viewer(self):
         launch_nexus_viewer(self.master)

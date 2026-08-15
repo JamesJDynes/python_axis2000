@@ -40,6 +40,28 @@ Quantitative analysis requires data in Optical Density ($OD = -\ln(I/I_0)$), whe
 
 ---
 
+## ⚡ Energy Calibration
+
+Energy Calibration allows you to adjust the energy scale (Z-axis) of a stack to match known reference peak energies (e.g. calibration standards or gas lines):
+
+1. Click **Energy Cal** in the Stack Process GUI panel.
+2. In the modal dialog, specify:
+   - **Initial / Measured Energy (eV)**: The current position of a reference peak in your stack (e.g., `1570.0 eV`).
+   - **True / Calibrated Energy (eV)**: The true physical energy of that peak (e.g., `1573.3 eV`).
+3. Click **Apply Calibration**.
+4. **1-Point Rigid Shift**: The entire Z-axis shifts rigidly by $\Delta E = E_{\text{true}} - E_{\text{measured}}$ without stretching or compressing the energy step sizes.
+5. The **Export Range** (`E min` and `E max`) entry fields automatically update to match the new calibrated bounds.
+
+---
+
+## 📐 Spectrum Calibration
+
+For 1D extracted spectra, spectrum calibration is available via **Operations -> Spectrum Calibration**:
+- **1-Point Shift**: Adds a uniform energy offset $\Delta E$ to all points.
+- **2-Point Scale & Shift**: Applies scale factor and offset when two reference peaks are known ($E_{\text{new}} = m \cdot E_{\text{old}} + c$).
+
+---
+
 ## 💾 Saving Your Progress
 The processed stack can be saved as an `.ncb` (Network Common Data Form) binary file for future sessions. 
 

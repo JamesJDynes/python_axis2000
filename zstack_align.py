@@ -206,6 +206,8 @@ class ZStackAlignGUI:
         self.btn_save_io = tk.Button(f, text="Save Io Spectrum", command=self.save_io_spectrum, state=tk.DISABLED)
         self.btn_save_io.pack(fill=tk.X, pady=5)
         
+        from ax_help import open_help
+        tk.Button(f, text="? Help / Guide", command=lambda: open_help("alignment_guide.md"), bg="#e1f5fe", font=("Arial", 9, "bold")).pack(fill=tk.X, pady=5)
         tk.Button(f, text="Close", command=self.master.destroy).pack(fill=tk.X, pady=5)
 
     def on_slice_change(self, val):

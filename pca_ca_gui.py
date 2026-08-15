@@ -143,10 +143,12 @@ class PCACADialog(tk.Toplevel):
         self.canvas_scree.get_tk_widget().pack(fill=tk.X, pady=10)
         
         # Save Results section
+        from ax_help import open_help
         tk.Label(side_frame, text="Save PCA Results", font=("Arial", 10, "bold")).pack(pady=(15, 5))
         tk.Button(side_frame, text="Save Eigenimages (PNG)", command=self.on_save_eigenimages).pack(fill=tk.X, pady=2)
         tk.Button(side_frame, text="Save Eigenvectors (CSV)", command=self.on_save_eigenvectors).pack(fill=tk.X, pady=2)
         tk.Button(side_frame, text="Save Scree Plot (PNG)", command=self.on_save_scree_plot).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="? Help / Guide", command=lambda: open_help("pca_ca_analysis.md"), bg="#e1f5fe", font=("Arial", 9, "bold")).pack(fill=tk.X, pady=(10, 2))
         
         # Right area for plots
         plot_frame = tk.Frame(self.tab_pca)
@@ -188,10 +190,11 @@ class PCACADialog(tk.Toplevel):
         self.cluster_slider = tk.Scale(side_frame, from_=0, to=1, orient=tk.HORIZONTAL, command=self.on_cluster_display_change)
         self.cluster_slider.pack(fill=tk.X)
         
-        tk.Label(side_frame, text="Save Cluster Results", font=("Arial", 10, "bold")).pack(pady=(20, 5))
+        tk.Label(side_frame, text="Save Cluster Results", font=("Arial", 10, "bold")).pack(pady=(15, 5))
         tk.Button(side_frame, text="Save Cluster Spectra", command=self.on_save_cluster_spectra).pack(fill=tk.X, pady=2)
         tk.Button(side_frame, text="Save Cluster Map (Combined)", command=self.on_save_cluster_map).pack(fill=tk.X, pady=2)
         tk.Button(side_frame, text="Save Individual Clusters (PNG)", command=self.on_save_individual_pngs).pack(fill=tk.X, pady=2)
+        tk.Button(side_frame, text="? Help / Guide", command=lambda: open_help("pca_ca_analysis.md", "cluster-analysis"), bg="#e1f5fe", font=("Arial", 9, "bold")).pack(fill=tk.X, pady=(10, 2))
         
         # Right area
         plot_frame = tk.Frame(self.tab_cluster)

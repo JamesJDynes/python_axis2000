@@ -2322,7 +2322,15 @@ class AxisAppMixin2:
         # 11. Help Menu
         help_menu = tk.Menu(self.menubar, tearoff=0)
         self.menubar.add_cascade(label="Help", menu=help_menu)
-        help_menu.add_command(label="User Guide / Help", command=self._open_help)
+        help_menu.add_command(label="aXis2000 User Manual (Browser)", command=lambda: self._open_help("index.md"))
+        help_menu.add_separator()
+        help_menu.add_command(label="Getting Started Guide", command=lambda: self._open_help("getting_started.md"))
+        help_menu.add_command(label="Stack Processing Guide", command=lambda: self._open_help("stack_processing.md"))
+        help_menu.add_command(label="Stack Alignment Guide", command=lambda: self._open_help("alignment_guide.md"))
+        help_menu.add_command(label="Filters & Smoothing Guide", command=lambda: self._open_help("filters_and_smoothing.md"))
+        help_menu.add_command(label="PCA & Cluster Analysis Guide", command=lambda: self._open_help("pca_ca_analysis.md"))
+        help_menu.add_command(label="Supported File Formats", command=lambda: self._open_help("file_formats.md"))
+        help_menu.add_separator()
         help_menu.add_command(label="About & License (?)", command=self._show_license_dialog)
 
 

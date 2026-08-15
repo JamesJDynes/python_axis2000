@@ -76,8 +76,10 @@ class CleanFTDialog(tk.Toplevel):
         ctrl_frame = tk.Frame(self, pady=10)
         ctrl_frame.pack(fill=tk.X)
         
-        tk.Button(ctrl_frame, text="Undo Last", command=self.undo, width=15).pack(side=tk.LEFT, padx=5)
-        tk.Button(ctrl_frame, text="Reset All", command=self.reset_mask, width=15).pack(side=tk.LEFT, padx=5)
+        tk.Button(ctrl_frame, text="Undo Last", command=self.undo, width=12).pack(side=tk.LEFT, padx=5)
+        tk.Button(ctrl_frame, text="Reset All", command=self.reset_mask, width=12).pack(side=tk.LEFT, padx=5)
+        from ax_help import open_help
+        tk.Button(ctrl_frame, text="? Help / Guide", command=lambda: open_help("filters_and_smoothing.md", "fourier-transform-clean-ft"), bg="#e1f5fe", font=("Arial", 9, "bold")).pack(side=tk.LEFT, padx=5)
         
         tk.Button(ctrl_frame, text="Apply & Save to Buf 0", command=self.apply, 
                   bg="#c8e6c9", font=("Arial", 10, "bold"), width=25).pack(side=tk.RIGHT, padx=20)

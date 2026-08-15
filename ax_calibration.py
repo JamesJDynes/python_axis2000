@@ -43,7 +43,11 @@ class CalibrationDialog(tk.Toplevel):
         tabs.add(self.frame_y, text="Intensity (Y-Axis)")
         self.create_y_tab(self.frame_y)
         
-        tk.Button(self, text="Close", command=self.destroy).pack(pady=5)
+        btn_box = tk.Frame(self)
+        btn_box.pack(pady=5)
+        from ax_help import open_help
+        tk.Button(btn_box, text="? Help / Guide", command=lambda: open_help("stack_processing.md", "spectrum-calibration"), bg="#e1f5fe", font=("Arial", 9, "bold")).pack(side=tk.LEFT, padx=5)
+        tk.Button(btn_box, text="Close", command=self.destroy).pack(side=tk.LEFT, padx=5)
 
     def create_x_tab(self, parent):
         self.x_mode = tk.StringVar(value="1point")

@@ -74,8 +74,10 @@ class EnergyCalDialog(tk.Toplevel):
         btn_frame = tk.Frame(self)
         btn_frame.pack(pady=(8, 12))
         
-        tk.Button(btn_frame, text="Apply Calibration", command=self.on_ok, bg="#e1f5fe", font=("Arial", 9, "bold"), width=16).pack(side=tk.LEFT, padx=5)
-        tk.Button(btn_frame, text="Cancel", command=self.destroy, width=10).pack(side=tk.LEFT, padx=5)
+        from ax_help import open_help
+        tk.Button(btn_frame, text="Apply Calibration", command=self.on_ok, bg="#e1f5fe", font=("Arial", 9, "bold"), width=16).pack(side=tk.LEFT, padx=3)
+        tk.Button(btn_frame, text="Cancel", command=self.destroy, width=8).pack(side=tk.LEFT, padx=3)
+        tk.Button(btn_frame, text="? Help", command=lambda: open_help("stack_processing.md", "energy-calibration"), width=8).pack(side=tk.LEFT, padx=3)
         
         self.bind("<Return>", lambda e: self.on_ok())
         self.bind("<Escape>", lambda e: self.destroy())
@@ -541,7 +543,9 @@ class StackProcessDialog(tk.Toplevel):
         for ent in [self.ent_e_min, self.ent_e_max, self.ent_x_min, self.ent_x_max, self.ent_y_min, self.ent_y_max]:
             ent.bind("<Return>", lambda e: self.update_display())
         
+        from ax_help import open_help
         tk.Button(range_lblf, text="Reset Ranges", command=self.reset_export_ranges, font=("Arial", 7)).pack(fill=tk.X, pady=0)
+        tk.Button(ctrl_frame, text="Help / Guide (?)", command=lambda: open_help("stack_processing.md"), bg="#e1f5fe", font=("Arial", 8, "bold")).pack(fill=tk.X, pady=(4, 0))
 
         # Spectrum Actions
         row5 = tk.Frame(ctrl_frame)
