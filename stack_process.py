@@ -380,7 +380,7 @@ class StackProcessDialog(tk.Toplevel):
         row1b.pack(fill=tk.X, pady=1)
         tk.Button(row1b, text="Flip V", command=self.flip_v, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         tk.Button(row1b, text="Flip H", command=self.flip_h, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
-        tk.Button(row1b, text="Energy Cal", command=self.set_energy_axis, width=10, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
+        tk.Button(row1b, text="Energy Cal", command=self.calibrate_energy, width=10, font=("Arial", 8)).pack(side=tk.LEFT, padx=1)
         # Process section
         tk.Label(ctrl_frame, text="Process Data:", font=("Arial", 8, "bold")).pack(pady=(2, 0))
         process_btn = tk.Menubutton(ctrl_frame, text="Operations ▼", relief=tk.RAISED, bg="#e1f5fe", font=("Arial", 8, "bold"))
@@ -388,6 +388,12 @@ class StackProcessDialog(tk.Toplevel):
         
         process_submenu = tk.Menu(process_btn, tearoff=0)
         process_btn["menu"] = process_submenu
+        
+        # Energy Axis Operations
+        process_submenu.add_command(label="Peak Shift Energy Cal (1-Point)", command=self.calibrate_energy)
+        process_submenu.add_command(label="Set Linear Energy Grid (Start/End)", command=self.set_energy_axis)
+        
+        process_submenu.add_separator()
         
         # Constant Operations
         process_submenu.add_command(label="Add Constant", command=self.add_constant)
@@ -776,22 +782,52 @@ class StackProcessDialog(tk.Toplevel):
             messagebox.showerror("Error", "Invalid number.")
 
     def calibrate_energy(self):
-        """Calibrates the energy axis (Z-axis)."""
-        shift_str = simpledialog.askstring("Calibrate Energy", "Enter energy shift (eV) to add to all images:\n(e.g. -0.5)")
-        if not shift_str: return
+        """
+        Calibrates the energy axis (Z-axis) by specifying an initial reference energy point
+        (e.g., measured peak position) and its true/calibrated energy value.
+        Applies a rigid shift (dE = true_energy - initial_energy) to every point in the spectrum
+        without stretching or compressing the energy scale.
+        """
+        if len(self.z_axis) == 0:
+            return
+
+        default_init = float(self.z_axis[self.current_idx]) if self.current_idx < len(self.z_axis) else float(self.z_axis[len(self.z_axis)//2])
+        
+        init_str = simpledialog.askstring(
+            "Energy Calibration (Peak Shift)", 
+            f"Current Stack Energy Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV\n\nEnter Initial / Measured Energy Point (eV):",
+            initialvalue=f"{default_init:.2f}"
+        )
+        if not init_str: return
+        
+        true_str = simpledialog.askstring(
+            "Energy Calibration (Peak Shift)",
+            f"Initial Measured Energy: {init_str} eV\n\nEnter True / Calibrated Energy Point (eV):",
+            initialvalue=init_str
+        )
+        if not true_str: return
         
         try:
-            shift = float(shift_str)
-            self.z_axis = self.z_axis + shift
+            init_e = float(init_str)
+            true_e = float(true_str)
+            dE = true_e - init_e
+            
+            # Apply rigid offset to all points in z_axis (no scaling / no stretching)
+            self.z_axis = self.z_axis + dE
             self.stack_data['z'] = self.z_axis
             
-            self.update_display() # Update label
-            self.update_spectrum_plot() # Update plot if active
+            # Sync active extracted spectrum x-axis if present
+            if self.current_result and isinstance(self.current_result, dict) and 'x' in self.current_result:
+                self.current_result['x'] = self.z_axis
+                
+            self.update_display()
+            self.update_spectrum_plot()
             
-            messagebox.showinfo("Success", f"Applied shift of {shift} eV.")
+            log(f"Energy Calibrated: Shifted stack Z-axis by {dE:+.4f} eV ({init_e:.4f} -> {true_e:.4f} eV). New range: [{self.z_axis[0]:.2f}, {self.z_axis[-1]:.2f}] eV")
+            messagebox.showinfo("Energy Calibration", f"Energy axis shifted by {dE:+.4f} eV.\n\nPrevious Point: {init_e:.4f} eV\nNew Point: {true_e:.4f} eV\n\nNew Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV")
             
         except ValueError:
-            messagebox.showerror("Error", "Invalid number.")
+            messagebox.showerror("Error", "Invalid numerical input for energy values.")
 
     def load_I0_spectrum(self):
         """Loads an I0 spectrum from a text file."""
