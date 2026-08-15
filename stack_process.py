@@ -773,8 +773,7 @@ class StackProcessDialog(tk.Toplevel):
             self.stack_data['z'] = self.z_axis
             self.stack_data['zl'] = "Energy (eV)"
             
-            self.update_display()
-            self.update_spectrum_plot()
+            self.reset_export_ranges()
             
             messagebox.showinfo("Success", f"Energy axis set from {start} to {end} eV.")
             
@@ -820,8 +819,7 @@ class StackProcessDialog(tk.Toplevel):
             if self.current_result and isinstance(self.current_result, dict) and 'x' in self.current_result:
                 self.current_result['x'] = self.z_axis
                 
-            self.update_display()
-            self.update_spectrum_plot()
+            self.reset_export_ranges()
             
             log(f"Energy Calibrated: Shifted stack Z-axis by {dE:+.4f} eV ({init_e:.4f} -> {true_e:.4f} eV). New range: [{self.z_axis[0]:.2f}, {self.z_axis[-1]:.2f}] eV")
             messagebox.showinfo("Energy Calibration", f"Energy axis shifted by {dE:+.4f} eV.\n\nPrevious Point: {init_e:.4f} eV\nNew Point: {true_e:.4f} eV\n\nNew Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV")
@@ -1558,20 +1556,24 @@ class StackProcessDialog(tk.Toplevel):
         """Resets the export ranges to the full stack dimensions."""
         if not hasattr(self, 'ent_e_min'): return 
         
+        def fmt(val):
+            s = f"{val:.4f}".rstrip('0').rstrip('.')
+            return s if s else "0"
+
         # Energy (Z)
         z = self.z_axis
-        self.ent_e_min.delete(0, tk.END); self.ent_e_min.insert(0, f"{z[0]:.4g}")
-        self.ent_e_max.delete(0, tk.END); self.ent_e_max.insert(0, f"{z[-1]:.4g}")
+        self.ent_e_min.delete(0, tk.END); self.ent_e_min.insert(0, fmt(z[0]))
+        self.ent_e_max.delete(0, tk.END); self.ent_e_max.insert(0, fmt(z[-1]))
         
         # X
         x_axis = self.stack_data.get('x', np.arange(self.nx, dtype=np.float32))
-        self.ent_x_min.delete(0, tk.END); self.ent_x_min.insert(0, f"{x_axis[0]:.4g}")
-        self.ent_x_max.delete(0, tk.END); self.ent_x_max.insert(0, f"{x_axis[-1]:.4g}")
+        self.ent_x_min.delete(0, tk.END); self.ent_x_min.insert(0, fmt(x_axis[0]))
+        self.ent_x_max.delete(0, tk.END); self.ent_x_max.insert(0, fmt(x_axis[-1]))
             
         # Y
         y_axis = self.stack_data.get('y', np.arange(self.ny, dtype=np.float32))
-        self.ent_y_min.delete(0, tk.END); self.ent_y_min.insert(0, f"{y_axis[0]:.4g}")
-        self.ent_y_max.delete(0, tk.END); self.ent_y_max.insert(0, f"{y_axis[-1]:.4g}")
+        self.ent_y_min.delete(0, tk.END); self.ent_y_min.insert(0, fmt(y_axis[0]))
+        self.ent_y_max.delete(0, tk.END); self.ent_y_max.insert(0, fmt(y_axis[-1]))
 
         self.update_display()
         self.update_spectrum_plot()
