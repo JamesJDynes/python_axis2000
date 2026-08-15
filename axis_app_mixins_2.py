@@ -52,6 +52,7 @@ from axb_save import axb_save
 from ax_9pad import ax_9pad
 from ax_calibration import CalibrationDialog
 from ax_stack_fit import StackFitDialog
+from ax_svd import run_svd_stack_mapping, SVDDialog
 from ax_clip_dialog import ClipNumericalDialog, ClipHistogramDialog
 from ax_mask_dialog import GenerateMaskDialog
 from peem_load import peem_load
@@ -382,6 +383,192 @@ class AxisAppMixin2:
         except Exception as e:
             log(f"Fit failed: {e}")
             messagebox.showerror("Error", f"Fit failed: {e}")
+
+    def _open_stack_svd(self):
+        """Opens Singular Value Decomposition (SVD) component mapping on 3D stack."""
+        stack = AXIS_STATE.get('Stack')
+        use_current = False
+        if stack:
+            use_current = messagebox.askyesno("Select Stack", "Use currently loaded stack?")
+        
+        if not use_current:
+            stack = ncb_load()
+            if not stack or stack.get('t') != '3d':
+                return
+
+        ref_spectra = []
+
+        # Ask to load from PAR file or manual load
+        use_par = messagebox.askyesno("Load Reference Spectra", "Load reference spectra from a parameter (.par) file?")
+        if use_par:
+            par_file = filedialog.askopenfilename(
+                title="Select Parameter File",
+                filetypes=[("Parameter files", "*.par"), ("All files", "*.*")]
+            )
+            if par_file:
+                try:
+                    with open(par_file, 'r') as f:
+                        lines = [line.strip() for line in f if line.strip()]
+                    base_dir = os.path.dirname(par_file)
+                    for line in lines:
+                        spec_path = line
+                        if not os.path.isabs(spec_path):
+                            spec_path = os.path.join(base_dir, spec_path)
+                        if os.path.exists(spec_path):
+                            spec = spc_load(filename=spec_path, silent=True)
+                            if spec and spec.get('t') == '1d':
+                                spec['path'] = spec_path
+                                name = os.path.splitext(os.path.basename(spec_path))[0]
+                                if not spec.get('dl') or spec.get('dl').startswith('%'):
+                                    spec['dl'] = name
+                                ref_spectra.append(spec)
+                                log(f"Loaded ref from par: {name}")
+                    if not ref_spectra:
+                        messagebox.showerror("Error", "No valid reference spectra loaded from .par file.")
+                        return
+                except Exception as e:
+                    messagebox.showerror("Error", f"Failed to read .par file: {e}")
+                    return
+            else:
+                return
+        else:
+            n_refs = simpledialog.askinteger("Reference Spectra", "How many reference spectra for SVD?", minvalue=1, maxvalue=10)
+            if not n_refs: return
+            for i in range(n_refs):
+                messagebox.showinfo("Load Spectrum", f"Select file for Reference Spectrum {i+1}")
+                spec = spc_load()
+                if not spec or spec.get('t') != '1d':
+                    messagebox.showerror("Error", f"Failed to load reference spectrum {i+1}. Aborting.")
+                    return
+                if spec.get('path'):
+                    name = os.path.splitext(os.path.basename(spec['path']))[0]
+                    spec['dl'] = name
+                ref_spectra.append(spec)
+            
+            if messagebox.askyesno("Save Parameters", "Save this set of spectra to a .par file?"):
+                par_save_path = filedialog.asksaveasfilename(
+                    title="Save Parameter File",
+                    defaultextension=".par",
+                    filetypes=[("Parameter files", "*.par"), ("All files", "*.*")]
+                )
+                if par_save_path:
+                    try:
+                        with open(par_save_path, 'w') as f:
+                            for spec in ref_spectra:
+                                path = spec.get('path', spec.get('dl'))
+                                f.write(f"{path}\n")
+                        log(f"Saved parameter file: {par_save_path}")
+                    except Exception as e:
+                        log(f"Error saving .par file: {e}")
+
+        SVDDialog(self.master, stack, ref_spectra, lambda pos_only, swap: self._do_stack_svd_external(stack, ref_spectra, pos_only, swap))
+
+    def _do_stack_svd_external(self, stack, ref_spectra, pos_only=False, swap_nx_ny=False):
+        n_refs = len(ref_spectra)
+        
+        stack_path = stack.get('path')
+        if stack_path:
+            save_dir = os.path.dirname(stack_path)
+            default_root = os.path.splitext(os.path.basename(stack_path))[0] + "_SVD"
+        else:
+            save_dir = AXIS_STATE.get('sdf_path', '.')
+            default_root = os.path.splitext(stack.get('dl', 'stack'))[0] + "_SVD"
+            
+        root_name = simpledialog.askstring("Save SVD Maps", "Enter root filename for output component maps:", initialvalue=default_root)
+        if not root_name: root_name = default_root
+
+        log("Starting SVD Component Mapping...")
+        try:
+            maps, rms_map, ref_names = run_svd_stack_mapping(stack, ref_spectra, pos_only=pos_only, swap_nx_ny=swap_nx_ny)
+            
+            cur_buf = AXIS_STATE['CurBuf']
+            if cur_buf == 0: cur_buf = 1
+            
+            # 1. Load Reference Spectra
+            for i, spec in enumerate(ref_spectra):
+                next_buf = cur_buf + i
+                if next_buf > 9: next_buf = 1 + (next_buf % 9)
+                s = copy.deepcopy(spec)
+                s['dl'] = ref_names[i]
+                AXIS_STATE['Data'][next_buf] = s
+                AXIS_STATE['Label'][next_buf] = f" {next_buf}  {s.get('dl', f'Ref {i+1}')}"
+                log(f"Loaded Ref {i+1} into Buffer {next_buf}")
+
+            cur_buf += n_refs
+
+            # 2. Load Component Maps & Auto-Save .axb
+            nx, ny = maps.shape[1], maps.shape[2]
+            for i in range(n_refs):
+                next_buf = cur_buf + i
+                if next_buf > 9: next_buf = 1 + (next_buf % 9)
+                
+                spec_name_full = ref_names[i]
+                spec_prefix = spec_name_full.split('-')[0] if '-' in spec_name_full else spec_name_full
+                spec_prefix_clean = "".join(c for c in spec_prefix if c.isalnum() or c in ('-', '_'))
+                
+                s = {
+                    't': '2d',
+                    'd': maps[i, :, :],
+                    'x': stack['x'] if not swap_nx_ny else np.arange(nx),
+                    'y': stack['y'] if not swap_nx_ny else np.arange(ny),
+                    'xl': stack['xl'] if not swap_nx_ny else "X (swapped)",
+                    'yl': stack['yl'] if not swap_nx_ny else "Y (swapped)",
+                    'dl': f"{spec_prefix} SVD Map"
+                }
+                
+                AXIS_STATE['Data'][next_buf] = s
+                AXIS_STATE['Label'][next_buf] = f" {next_buf}  {s['dl']}"
+                log(f"Loaded SVD Map {s['dl']} into Buffer {next_buf}")
+                
+                try:
+                    filename = f"{root_name}_{spec_prefix_clean}.axb"
+                    filepath = os.path.join(save_dir, filename)
+                    axb_save(s, filepath)
+                    log(f"Auto-saved SVD map to: {filename}")
+                except Exception as e:
+                    log(f"Error saving SVD map {i+1}: {e}")
+
+            cur_buf += n_refs
+
+            # 3. Load Residual Map & Auto-Save .axb
+            res_buf = cur_buf
+            if res_buf > 9: res_buf = 1 + (res_buf % 9)
+            s_res = {
+                't': '2d',
+                'd': rms_map,
+                'x': stack['x'] if not swap_nx_ny else np.arange(nx),
+                'y': stack['y'] if not swap_nx_ny else np.arange(ny),
+                'xl': stack['xl'] if not swap_nx_ny else "X (swapped)",
+                'yl': stack['yl'] if not swap_nx_ny else "Y (swapped)",
+                'dl': "SVD Residuals (RMS)"
+            }
+            AXIS_STATE['Data'][res_buf] = s_res
+            AXIS_STATE['Label'][res_buf] = f" {res_buf}  {s_res['dl']}"
+            log(f"Loaded Residuals into Buffer {res_buf}")
+
+            try:
+                filename = f"{root_name}_Residual.axb"
+                filepath = os.path.join(save_dir, filename)
+                axb_save(s_res, filepath)
+                log(f"Auto-saved SVD residual to: {filename}")
+            except Exception as e:
+                log(f"Error saving residual: {e}")
+
+            self._update_buffer_labels()
+            self._update_thumbnails()
+
+            target_buf = (AXIS_STATE['CurBuf'] if AXIS_STATE['CurBuf'] != 0 else 1) + n_refs
+            if target_buf > 9: target_buf = 1 + (target_buf % 9)
+            
+            AXIS_STATE['CurBuf'] = target_buf
+            self._update_working_buffer(target_buf)
+            PlotBuf(target_buf)
+
+            messagebox.showinfo("SVD Complete", "SVD Component Mapping completed.\nMaps and Residuals loaded into buffers and saved to disk.")
+
+        except Exception as e:
+            log(f"SVD mapping failed: {e}")
+            messagebox.showerror("Error", f"SVD mapping failed: {e}")
 
     def _copy_to_clipboard(self):
         """Copies the current plot image to the clipboard."""
@@ -1999,6 +2186,7 @@ class AxisAppMixin2:
         stack_analyze_menu.add_command(label="Stack List Input", command=self._load_stack_list)
         stack_maps_menu = tk.Menu(stack_menu, tearoff=0); stack_menu.add_cascade(label="Maps", menu=stack_maps_menu)
         stack_maps_menu.add_command(label="Linear Combination Fit (Stack Fit)", command=self._open_stack_fit)
+        stack_maps_menu.add_command(label="Singular Value Decomposition (SVD)", command=self._open_stack_svd)
         stack_menu.add_command(label="Fix Distortion (Transpose)", command=self._fix_distortion)
         stack_menu.add_command(label="Set Physical Dims", command=self._set_physical_dims)
         stack_menu.add_command(label="Set Aspect Ratio", command=self._set_aspect_ratio)
