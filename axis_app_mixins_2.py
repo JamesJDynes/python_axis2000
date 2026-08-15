@@ -48,6 +48,50 @@ from spc_save import spc_save
 from ax_file_load import ax_file_load
 from ax_sdf import ax_sdf
 from ax_nexus import ax_nexus
+
+def _create_smart_callout(ax, label, x_pt, y_pt, z_pt=None, bg_color='gold', border_color='black'):
+    """
+    Computes smart callout offsets and horizontal/vertical text alignments
+    so callout text boxes stay 100% inside the visible plot area.
+    """
+    if not ax: return None
+    try:
+        xlim = sorted(ax.get_xlim())
+        ylim = sorted(ax.get_ylim())
+        x_min, x_max = xlim[0], xlim[1]
+        y_min, y_max = ylim[0], ylim[1]
+        
+        dx_span = x_max - x_min if x_max != x_min else 1.0
+        dy_span = y_max - y_min if y_max != y_min else 1.0
+        
+        x_frac = (x_pt - x_min) / dx_span
+        y_frac = (y_pt - y_min) / dy_span
+        
+        ha = 'right' if x_frac > 0.60 else 'left'
+        off_x = -12 if ha == 'right' else 12
+        
+        va = 'top' if y_frac > 0.65 else 'bottom'
+        off_y = -12 if va == 'top' else 12
+        
+        if z_pt is not None:
+            text_str = f"{label}: {x_pt:.2f}, {z_pt:.4f}"
+        else:
+            text_str = f"{label}: ({x_pt:.2f}, {y_pt:.2f})"
+            
+        return ax.annotate(
+            text_str,
+            xy=(x_pt, y_pt),
+            xytext=(off_x, off_y),
+            textcoords="offset points",
+            ha=ha,
+            va=va,
+            fontsize=9,
+            fontweight="bold",
+            bbox=dict(boxstyle="round,pad=0.25", fc=bg_color, ec=border_color, alpha=0.9),
+            zorder=15
+        )
+    except Exception:
+        return None
 from axb_save import axb_save
 from ax_9pad import ax_9pad
 from ax_calibration import CalibrationDialog
@@ -1279,34 +1323,6 @@ class AxisAppMixin2:
         self._update_zoom_fields()
         log(f"Clipped Buffer {cur_buf} to range [{min_val:.2f}, {max_val:.2f}]")
 
-    def _on_mouse_move(self, event):
-        if event.inaxes != AXIS_STATE.get('ax_main'):
-            self.dialog.cursor_x.config(text=" "); self.dialog.cursor_y.config(text=" "); self.dialog.cursor_z.config(text=" "); return
-        x, y = event.xdata, event.ydata
-        self.dialog.cursor_x.config(text=f"{x:.4f}"); self.dialog.cursor_y.config(text=f"{y:.4f}")
-        cur_buf = AXIS_STATE['CurBuf']; data = AXIS_STATE['Data'][cur_buf]
-        if data:
-            if data.get('t') == '2d':
-                x_axis = data.get('x'); y_axis = data.get('y'); img_data = data.get('d')
-                if x_axis is not None and y_axis is not None and img_data is not None:
-                    ix = (np.abs(x_axis - x)).argmin(); iy = (np.abs(y_axis - y)).argmin()
-                    if 0 <= ix < img_data.shape[0] and 0 <= iy < img_data.shape[1]:
-                        z_val = img_data[ix, iy]; self.dialog.cursor_z.config(text=f"{z_val:.4f}")
-            elif data.get('t') == '1d':
-                x_axis = data.get('x'); y_data = data.get('d')
-                if x_axis is not None and y_data is not None:
-                    ix = (np.abs(x_axis - x)).argmin()
-                    if 0 <= ix < len(y_data):
-                        y_val = y_data[ix]; self.dialog.cursor_z.config(text=f"{y_val:.4f}")
-        ref_pos = AXIS_STATE.get('cursor_ref_pos')
-        if ref_pos:
-            rx, ry, rz = ref_pos; dx = x - rx; dy = y - ry
-            cz = 0.0; z_text = self.dialog.cursor_z.cget("text")
-            if z_text.strip(): 
-                try: cz = float(z_text)
-                except: pass
-            dz = cz - rz
-            self.dialog.diff_x.config(text=f"{dx:.4f}"); self.dialog.diff_y.config(text=f"{dy:.4f}"); self.dialog.diff_z.config(text=f"{dz:.4f}")
 
     def _on_plot_click(self, event):
         if event.inaxes != AXIS_STATE.get('ax_main'): return
@@ -1323,16 +1339,19 @@ class AxisAppMixin2:
         if AXIS_STATE.get('bg_mode'):
             AXIS_STATE['bg_points'].append((event.xdata, event.ydata))
             
-            # Draw marker
+            # Draw high-contrast marker
             ax = AXIS_STATE.get('ax_main')
-            ax.plot(event.xdata, event.ydata, 'rx')
+            ax.plot(event.xdata, event.ydata, 'ro', markeredgecolor='white', markeredgewidth=1.5, markersize=8)
+            ax.plot(event.xdata, event.ydata, 'r+', markeredgecolor='red', markeredgewidth=2, markersize=12)
             AXIS_STATE['canvas_main'].draw()
             
-            if len(AXIS_STATE['bg_points']) == 2:
+            if len(AXIS_STATE['bg_points']) == 1:
+                log(f"Linear Background: Point 1 set at X={event.xdata:.4f}, Y={event.ydata:.4f}. Click Point 2.")
+            elif len(AXIS_STATE['bg_points']) == 2:
                 # Draw line
                 p1 = AXIS_STATE['bg_points'][0]
                 p2 = AXIS_STATE['bg_points'][1]
-                ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'r--')
+                ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'r--', linewidth=1.5)
                 AXIS_STATE['canvas_main'].draw()
                 
                 # Perform subtraction
@@ -1372,7 +1391,12 @@ class AxisAppMixin2:
             elif repair_mode == 'region':
                 if AXIS_STATE.get('repair_p1') is None:
                     AXIS_STATE['repair_p1'] = (event.xdata, event.ydata)
-                    log(f"Repair Region: Selection point 1 at {event.xdata:.1f}, {event.ydata:.1f}. Click second point.")
+                    ax = AXIS_STATE.get('ax_main')
+                    if ax:
+                        ax.plot(event.xdata, event.ydata, 'ro', markeredgecolor='white', markeredgewidth=1.5, markersize=8)
+                        ax.plot(event.xdata, event.ydata, 'r+', markeredgecolor='red', markeredgewidth=2, markersize=12)
+                        AXIS_STATE['canvas_main'].draw()
+                    log(f"Repair Region: Point 1 set at ({event.xdata:.3f}, {event.ydata:.3f}). Click Point 2.")
                     return
                 else:
                     p1 = AXIS_STATE.pop('repair_p1')
@@ -1485,9 +1509,6 @@ class AxisAppMixin2:
 
         if ref_pos is None or is_frozen:
             # --- Click 1 OR Click 3 (Unfreeze & set new Point 1) ---
-            if AXIS_STATE.get('canvas_main'):
-                AXIS_STATE['canvas_main'].draw_idle()
-
             AXIS_STATE['cursor_ref_pos'] = (x_val, y_val, z_val)
             AXIS_STATE['cursor_point2_pos'] = None
             AXIS_STATE['diff_frozen'] = False
@@ -1497,6 +1518,22 @@ class AxisAppMixin2:
                 if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text="0.0000")
                 if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text="0.0000")
                 if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text="0.0000")
+
+            if ax:
+                artists = []
+                if cur_data and isinstance(cur_data, dict) and cur_data.get('t') == '1d':
+                    p1_m, = ax.plot([x_val], [z_val], 'o', color='gold', markeredgecolor='black', markeredgewidth=1.5, markersize=8, zorder=12)
+                    txt1 = _create_smart_callout(ax, "P1", x_val, z_val, z_pt=z_val, bg_color='gold', border_color='black')
+                    artists.extend([p1_m, txt1])
+                else:
+                    p1_dot, = ax.plot([x_val], [y_val], 'o', color='gold', markeredgecolor='black', markeredgewidth=2, markersize=10, zorder=12)
+                    p1_plus, = ax.plot([x_val], [y_val], '+', color='black', markeredgewidth=2, markersize=14, zorder=13)
+                    txt1 = _create_smart_callout(ax, "P1", x_val, y_val, z_pt=None, bg_color='gold', border_color='black')
+                    artists.extend([p1_dot, p1_plus, txt1])
+
+                AXIS_STATE['spec_seg_artists'] = artists
+                if AXIS_STATE.get('canvas_main'):
+                    AXIS_STATE['canvas_main'].draw()
 
             log(f"Point 1 reference set: X={x_val:.4f}, Y={y_val:.4f}, Z={z_val:.4f}")
 
@@ -1535,57 +1572,34 @@ class AxisAppMixin2:
                         artists.append(seg_line)
 
                         # End point markers
-                        p1_m, = ax.plot([rx], [rz], 'o', color='black', markersize=6.0, zorder=11)
-                        p2_m, = ax.plot([x_val], [z_val], 'o', color='black', markersize=6.0, zorder=11)
+                        p1_m, = ax.plot([rx], [rz], 'o', color='gold', markeredgecolor='black', markeredgewidth=1.5, markersize=8, zorder=11)
+                        p2_m, = ax.plot([x_val], [z_val], 'o', color='orange', markeredgecolor='black', markeredgewidth=1.5, markersize=8, zorder=11)
                         artists.extend([p1_m, p2_m])
 
-                        # Helper to compute smart callout offsets so text stays inside plot bounds
-                        def _make_callout(ax, label, x_pt, z_pt):
-                            xlim = sorted(ax.get_xlim()); ylim = sorted(ax.get_ylim())
-                            x_min, x_max = xlim[0], xlim[1]
-                            y_min, y_max = ylim[0], ylim[1]
-                            dx_span = x_max - x_min if x_max != x_min else 1.0
-                            dy_span = y_max - y_min if y_max != y_min else 1.0
-                            
-                            ha = 'right' if (x_pt - x_min) / dx_span > 0.65 else 'left'
-                            off_x = -10 if ha == 'right' else 10
-                            
-                            va = 'top' if (z_pt - y_min) / dy_span > 0.70 else 'bottom'
-                            off_y = -10 if va == 'top' else 10
-                            
-                            return ax.annotate(
-                                f"{label}: {x_pt:.2f}, {z_pt:.4f}",
-                                xy=(x_pt, z_pt),
-                                xytext=(off_x, off_y),
-                                textcoords="offset points",
-                                ha=ha,
-                                va=va,
-                                fontsize=8,
-                                fontweight="bold",
-                                bbox=dict(boxstyle="round,pad=0.25", fc="yellow", ec="darkorange", alpha=0.9),
-                                zorder=12
-                            )
-
-                        txt1 = _make_callout(ax, "P1", rx, rz)
-                        txt2 = _make_callout(ax, "P2", x_val, z_val)
+                        txt1 = _create_smart_callout(ax, "P1", rx, rz, z_pt=rz, bg_color='gold', border_color='black')
+                        txt2 = _create_smart_callout(ax, "P2", x_val, z_val, z_pt=z_val, bg_color='orange', border_color='black')
                         artists.extend([txt1, txt2])
                         AXIS_STATE['spec_seg_artists'] = artists
                 else:
-                    # --- 2D Image: Draw ORANGE line between P1 and P2 ---
+                    # --- 2D Image: Draw connecting line between P1 and P2 + P2 callout ---
+                    artists = AXIS_STATE.get('spec_seg_artists', [])
                     line_art, = ax.plot(
                         [rx, x_val], 
                         [ry, y_val], 
-                        color='orange', 
-                        linestyle='-', 
+                        color='gold', 
+                        linestyle='--', 
                         linewidth=2.0, 
-                        marker='o', 
-                        markersize=5.0, 
                         zorder=10
                     )
+                    p2_dot, = ax.plot([x_val], [y_val], 'o', color='orange', markeredgecolor='black', markeredgewidth=2, markersize=10, zorder=12)
+                    p2_plus, = ax.plot([x_val], [y_val], '+', color='black', markeredgewidth=2, markersize=14, zorder=13)
+                    txt2 = _create_smart_callout(ax, "P2", x_val, y_val, z_pt=None, bg_color='orange', border_color='black')
+                    artists.extend([line_art, p2_dot, p2_plus, txt2])
+                    AXIS_STATE['spec_seg_artists'] = artists
                     AXIS_STATE['diff_line'] = line_art
 
                 if AXIS_STATE.get('canvas_main'):
-                    AXIS_STATE['canvas_main'].draw_idle()
+                    AXIS_STATE['canvas_main'].draw()
 
             log(f"Point 2 set: X={x_val:.4f}, Y={y_val:.4f}, Z={z_val:.4f}. Frozen diff: dX={dx:.4f}, dY={dy:.4f}, dZ={dz:.4f}")
 
@@ -1611,12 +1625,80 @@ class AxisAppMixin2:
                 self._update_buffer_labels(); self._update_thumbnails(); AXIS_STATE['CurBuf'] = next_buf; self._update_working_buffer(next_buf); PlotBuf(next_buf)
 
     def _on_mouse_move(self, event):
-        """Dynamic hover update for X/Y intensity profiles when moving mouse over main plot."""
+        """Dynamic mouse move update for coordinates, live line preview, crosshairs, and profiles."""
+        if not event or event.inaxes is None or event.xdata is None or event.ydata is None:
+            return
+            
+        x, y = event.xdata, event.ydata
         ax = AXIS_STATE.get('ax_main')
+        
+        # 1. Live preview line if image profile mode is active and Point 1 is set
+        if AXIS_STATE.get('image_profile_active'):
+            points = AXIS_STATE.get('image_profile_points', [])
+            if len(points) == 1:
+                p1 = points[0]
+                if ax:
+                    preview_line = AXIS_STATE.get('image_profile_preview_line')
+                    if preview_line and preview_line in ax.lines:
+                        preview_line.set_data([p1[0], x], [p1[1], y])
+                    else:
+                        lines = ax.plot([p1[0], x], [p1[1], y], 'r--', linewidth=1.5, alpha=0.9)
+                        AXIS_STATE['image_profile_preview_line'] = lines[0]
+                    canvas = AXIS_STATE.get('canvas_main')
+                    if canvas and hasattr(canvas, 'draw_idle'):
+                        try: canvas.draw_idle()
+                        except: pass
+
+        # 2. Status Dialog Cursor X/Y/Z Readouts & Difference Labels
+        if hasattr(self, 'dialog') and self.dialog:
+            try:
+                if hasattr(self.dialog, 'cursor_x'): self.dialog.cursor_x.config(text=f"{x:.4f}")
+                if hasattr(self.dialog, 'cursor_y'): self.dialog.cursor_y.config(text=f"{y:.4f}")
+            except: pass
+            
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        dataset = AXIS_STATE.get('Data', [])
+        if dataset and 0 <= cur_buf < len(dataset):
+            data = dataset[cur_buf]
+            if data:
+                if data.get('t') == '2d':
+                    x_axis = data.get('x'); y_axis = data.get('y'); img_data = data.get('d')
+                    if x_axis is not None and y_axis is not None and img_data is not None:
+                        ix = (np.abs(x_axis - x)).argmin(); iy = (np.abs(y_axis - y)).argmin()
+                        if 0 <= ix < img_data.shape[0] and 0 <= iy < img_data.shape[1]:
+                            z_val = img_data[ix, iy]
+                            if hasattr(self, 'dialog') and hasattr(self.dialog, 'cursor_z'):
+                                try: self.dialog.cursor_z.config(text=f"{z_val:.4f}")
+                                except: pass
+                elif data.get('t') == '1d':
+                    x_axis = data.get('x'); y_data = data.get('d')
+                    if x_axis is not None and y_data is not None:
+                        ix = (np.abs(x_axis - x)).argmin()
+                        if 0 <= ix < len(y_data):
+                            y_val = y_data[ix]
+                            if hasattr(self, 'dialog') and hasattr(self.dialog, 'cursor_z'):
+                                try: self.dialog.cursor_z.config(text=f"{y_val:.4f}")
+                                except: pass
+        ref_pos = AXIS_STATE.get('cursor_ref_pos')
+        if ref_pos and hasattr(self, 'dialog') and self.dialog:
+            rx, ry, rz = ref_pos; dx = x - rx; dy = y - ry
+            cz = 0.0
+            if hasattr(self.dialog, 'cursor_z'):
+                z_text = self.dialog.cursor_z.cget("text")
+                if z_text.strip(): 
+                    try: cz = float(z_text)
+                    except: pass
+            dz = cz - rz
+            try:
+                if hasattr(self.dialog, 'diff_x'): self.dialog.diff_x.config(text=f"{dx:.4f}")
+                if hasattr(self.dialog, 'diff_y'): self.dialog.diff_y.config(text=f"{dy:.4f}")
+                if hasattr(self.dialog, 'diff_z'): self.dialog.diff_z.config(text=f"{dz:.4f}")
+            except: pass
+
+        # 3. Crosshair hover overlay lines & Profile plot updates
         vline = AXIS_STATE.get('cursor_vline')
         hline = AXIS_STATE.get('cursor_hline')
 
-        # Dynamically attach crosshair lines if missing or re-created
         if ax and (vline is None or hline is None or getattr(vline, 'axes', None) != ax):
             vline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
             hline, = ax.plot([], [], color='red', linestyle='-', linewidth=1.5, alpha=0.8, visible=False)
@@ -1644,7 +1726,6 @@ class AxisAppMixin2:
                     if AXIS_STATE.get('canvas_main'): AXIS_STATE['canvas_main'].draw_idle()
                 return
 
-            # Confined inside image bounds: set line segment data clipped strictly to xlim and ylim!
             if vline and hline:
                 vline.set_data([event.xdata, event.xdata], [y_min, y_max])
                 hline.set_data([x_min, x_max], [event.ydata, event.ydata])
@@ -3420,12 +3501,19 @@ class AxisAppMixin2:
         points.append((event.xdata, event.ydata))
         
         ax = AXIS_STATE['ax_main']
-        ax.plot(event.xdata, event.ydata, 'go', markersize=4)
+        pt_idx = len(points)
+        bg = 'gold' if pt_idx == 1 else 'orange'
+        
+        ax.plot(event.xdata, event.ydata, 'o', color=bg, markeredgecolor='black', markeredgewidth=2, markersize=10, zorder=12)
+        ax.plot(event.xdata, event.ydata, '+', color='black', markeredgewidth=2, markersize=14, zorder=13)
+        _create_smart_callout(ax, f"P{pt_idx}", event.xdata, event.ydata, bg_color=bg, border_color='black')
         AXIS_STATE['canvas_main'].draw()
         
-        if len(points) == 2:
+        if len(points) == 1:
+            log(f"Profile Start: Point 1 set at ({event.xdata:.4f}, {event.ydata:.4f}). Move mouse and click Point 2.")
+        elif len(points) == 2:
             p1, p2 = points[0], points[1]
-            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'g--', linewidth=1)
+            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], 'gold', linestyle='--', linewidth=2, zorder=10)
             AXIS_STATE['canvas_main'].draw()
             self._image_profile_execute(p1, p2)
 
@@ -3484,6 +3572,10 @@ class AxisAppMixin2:
     def _image_profile_cleanup(self):
         AXIS_STATE['image_profile_active'] = False
         AXIS_STATE['image_profile_points'] = []
+        preview_line = AXIS_STATE.pop('image_profile_preview_line', None)
+        if preview_line and AXIS_STATE.get('ax_main'):
+            try: preview_line.remove()
+            except: pass
         PlotBuf(AXIS_STATE['CurBuf'])
 
     # --- Clean FT ---
