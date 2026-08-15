@@ -168,18 +168,24 @@ class AxisDialog(tk.Frame):
         zoom_frame.pack(fill=tk.X, pady=2)
         
         tk.Label(zoom_frame, text="X:").pack(side=tk.LEFT)
-        self.ent_xmin = tk.Entry(zoom_frame, width=8)
+        self.ent_xmin = tk.Entry(zoom_frame, width=11)
         self.ent_xmin.pack(side=tk.LEFT, padx=2)
+        self.ent_xmin.bind('<Return>', lambda e: self.callbacks.get('apply_gui_zoom')())
+        
         tk.Label(zoom_frame, text="-").pack(side=tk.LEFT)
-        self.ent_xmax = tk.Entry(zoom_frame, width=8)
+        self.ent_xmax = tk.Entry(zoom_frame, width=11)
         self.ent_xmax.pack(side=tk.LEFT, padx=2)
+        self.ent_xmax.bind('<Return>', lambda e: self.callbacks.get('apply_gui_zoom')())
         
         tk.Label(zoom_frame, text="Y:").pack(side=tk.LEFT, padx=(10, 0))
-        self.ent_ymin = tk.Entry(zoom_frame, width=8)
+        self.ent_ymin = tk.Entry(zoom_frame, width=11)
         self.ent_ymin.pack(side=tk.LEFT, padx=2)
+        self.ent_ymin.bind('<Return>', lambda e: self.callbacks.get('apply_gui_zoom')())
+        
         tk.Label(zoom_frame, text="-").pack(side=tk.LEFT)
-        self.ent_ymax = tk.Entry(zoom_frame, width=8)
+        self.ent_ymax = tk.Entry(zoom_frame, width=11)
         self.ent_ymax.pack(side=tk.LEFT, padx=2)
+        self.ent_ymax.bind('<Return>', lambda e: self.callbacks.get('apply_gui_zoom')())
         
         self.btn_zoom_apply = tk.Button(zoom_frame, text="Apply", command=self.callbacks.get('apply_gui_zoom'))
         self.btn_zoom_apply.pack(side=tk.LEFT, padx=5)

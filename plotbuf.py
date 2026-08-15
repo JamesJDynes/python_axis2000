@@ -134,10 +134,12 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                     target_ax.set_title(f"Overplot (Primary: {buf_num})")
 
                 # Zoom Enforcement
-                xr = AXIS_STATE.get('Xrng', [0.0, 0.0])
-                yr = AXIS_STATE.get('Yrng', [0.0, 0.0])
-                if xr != [0.0, 0.0]: target_ax.set_xlim(xr[0], xr[1])
-                if yr != [0.0, 0.0]: target_ax.set_ylim(yr[0], yr[1])
+                xr = AXIS_STATE.get('Xrng')
+                yr = AXIS_STATE.get('Yrng')
+                if xr is not None and len(xr) == 2 and xr[0] != xr[1]:
+                    target_ax.set_xlim(xr[0], xr[1])
+                if yr is not None and len(yr) == 2 and yr[0] != yr[1]:
+                    target_ax.set_ylim(yr[0], yr[1])
                 
                 try: target_ax.figure.tight_layout()
                 except: pass
@@ -184,15 +186,15 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                     target_ax.axis('off')
                 
                 # Final Geometry Enforcement
-                xr = AXIS_STATE.get('Xrng', [0.0, 0.0])
-                yr = AXIS_STATE.get('Yrng', [0.0, 0.0])
+                xr = AXIS_STATE.get('Xrng')
+                yr = AXIS_STATE.get('Yrng')
                 
-                if xr != [0.0, 0.0]:
+                if xr is not None and len(xr) == 2 and xr[0] != xr[1]:
                     target_ax.set_xlim(xr[0], xr[1])
                 else:
                     target_ax.set_xlim(extent[0], extent[1])
                     
-                if yr != [0.0, 0.0]:
+                if yr is not None and len(yr) == 2 and yr[0] != yr[1]:
                     target_ax.set_ylim(yr[0], yr[1])
                 else:
                     target_ax.set_ylim(extent[2], extent[3])

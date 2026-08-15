@@ -18,26 +18,47 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import numpy as np
 
+try:
+    from axis_com import AXIS_STATE
+except ImportError:
+    AXIS_STATE = {}
+
 class ZoomDialog(tk.Toplevel):
     def __init__(self, parent, current_data, callback):
         super().__init__(parent)
         self.title("Numerical Zoom")
         self.callback = callback
         
-        # Get initial ranges from data
-        if current_data:
-            x_min, x_max = np.min(current_data.get('x', [0])), np.max(current_data.get('x', [0]))
+        # Prefer current plot limits if active, fallback to data range
+        ax = AXIS_STATE.get('ax_main')
+        if ax:
+            xlim = ax.get_xlim()
+            ylim = ax.get_ylim()
+            x_min, x_max = float(xlim[0]), float(xlim[1])
+            y_min, y_max = float(ylim[0]), float(ylim[1])
+        elif current_data:
+            x_min, x_max = float(np.min(current_data.get('x', [0]))), float(np.max(current_data.get('x', [0])))
             if current_data.get('t') == '2d':
-                y_min, y_max = np.min(current_data.get('y', [0])), np.max(current_data.get('y', [0]))
+                y_min, y_max = float(np.min(current_data.get('y', [0]))), float(np.max(current_data.get('y', [0])))
             else:
-                y_min, y_max = np.min(current_data.get('d', [0])), np.max(current_data.get('d', [0]))
+                y_min, y_max = float(np.min(current_data.get('d', [0]))), float(np.max(current_data.get('d', [0])))
         else:
-            x_min, x_max, y_min, y_max = 0, 0, 0, 0
+            x_min, x_max, y_min, y_max = 0.0, 0.0, 0.0, 0.0
             
-        self.xmin_var = tk.DoubleVar(value=x_min)
-        self.xmax_var = tk.DoubleVar(value=x_max)
-        self.ymin_var = tk.DoubleVar(value=y_min)
-        self.ymax_var = tk.DoubleVar(value=y_max)
+        def _fmt_x(v):
+            return f"{v:.2f}"
+
+        def _fmt_y(v):
+            abs_v = abs(v)
+            if abs_v > 0 and (abs_v >= 1e6 or abs_v < 1e-4):
+                return f"{v:.5e}"
+            else:
+                return f"{v:.5f}"
+
+        self.xmin_var = tk.StringVar(value=_fmt_x(x_min))
+        self.xmax_var = tk.StringVar(value=_fmt_x(x_max))
+        self.ymin_var = tk.StringVar(value=_fmt_y(y_min))
+        self.ymax_var = tk.StringVar(value=_fmt_y(y_max))
         
         self.create_widgets()
         
@@ -47,17 +68,25 @@ class ZoomDialog(tk.Toplevel):
         
         # X Range
         tk.Label(main_frame, text="X Min:").grid(row=0, column=0, sticky='w')
-        tk.Entry(main_frame, textvariable=self.xmin_var).grid(row=0, column=1, padx=5)
+        ent_xmin = tk.Entry(main_frame, textvariable=self.xmin_var, width=12)
+        ent_xmin.grid(row=0, column=1, padx=5)
+        ent_xmin.bind('<Return>', lambda e: self.on_apply())
         
         tk.Label(main_frame, text="X Max:").grid(row=0, column=2, sticky='w')
-        tk.Entry(main_frame, textvariable=self.xmax_var).grid(row=0, column=3, padx=5)
+        ent_xmax = tk.Entry(main_frame, textvariable=self.xmax_var, width=12)
+        ent_xmax.grid(row=0, column=3, padx=5)
+        ent_xmax.bind('<Return>', lambda e: self.on_apply())
         
         # Y Range
         tk.Label(main_frame, text="Y Min:").grid(row=1, column=0, sticky='w', pady=5)
-        tk.Entry(main_frame, textvariable=self.ymin_var).grid(row=1, column=1, padx=5)
+        ent_ymin = tk.Entry(main_frame, textvariable=self.ymin_var, width=12)
+        ent_ymin.grid(row=1, column=1, padx=5)
+        ent_ymin.bind('<Return>', lambda e: self.on_apply())
         
         tk.Label(main_frame, text="Y Max:").grid(row=1, column=2, sticky='w')
-        tk.Entry(main_frame, textvariable=self.ymax_var).grid(row=1, column=3, padx=5)
+        ent_ymax = tk.Entry(main_frame, textvariable=self.ymax_var, width=12)
+        ent_ymax.grid(row=1, column=3, padx=5)
+        ent_ymax.bind('<Return>', lambda e: self.on_apply())
         
         # Buttons
         btn_frame = tk.Frame(main_frame)
@@ -67,17 +96,20 @@ class ZoomDialog(tk.Toplevel):
 
     def on_apply(self):
         try:
-            xmin = self.xmin_var.get()
-            xmax = self.xmax_var.get()
-            ymin = self.ymin_var.get()
-            ymax = self.ymax_var.get()
+            xmin = float(self.xmin_var.get().strip())
+            xmax = float(self.xmax_var.get().strip())
+            ymin = float(self.ymin_var.get().strip())
+            ymax = float(self.ymax_var.get().strip())
             
-            if xmin >= xmax or ymin >= ymax:
-                messagebox.showerror("Error", "Min must be less than Max.")
+            if xmin >= xmax:
+                messagebox.showerror("Error", f"X Min ({xmin}) must be less than X Max ({xmax}).")
+                return
+            if ymin >= ymax:
+                messagebox.showerror("Error", f"Y Min ({ymin}) must be less than Y Max ({ymax}).")
                 return
                 
             self.callback(xmin, xmax, ymin, ymax)
             self.destroy()
             
         except ValueError:
-            messagebox.showerror("Error", "Invalid numerical input.")
+            messagebox.showerror("Error", "Invalid numerical input. Please enter valid numbers.")

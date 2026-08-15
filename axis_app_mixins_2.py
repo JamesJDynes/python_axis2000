@@ -918,16 +918,37 @@ class AxisAppMixin2:
 
     def _apply_gui_zoom(self):
         try:
-            xmin = float(AXIS_STATE['ent_xmin'].get())
-            xmax = float(AXIS_STATE['ent_xmax'].get())
-            ymin = float(AXIS_STATE['ent_ymin'].get())
-            ymax = float(AXIS_STATE['ent_ymax'].get())
-            if xmin >= xmax or ymin >= ymax:
-                messagebox.showerror("Error", "Min must be less than Max.")
+            ent_xmin = AXIS_STATE.get('ent_xmin')
+            ent_xmax = AXIS_STATE.get('ent_xmax')
+            ent_ymin = AXIS_STATE.get('ent_ymin')
+            ent_ymax = AXIS_STATE.get('ent_ymax')
+
+            if not ent_xmin or not ent_xmax or not ent_ymin or not ent_ymax:
                 return
+
+            xmin_str = ent_xmin.get().strip()
+            xmax_str = ent_xmax.get().strip()
+            ymin_str = ent_ymin.get().strip()
+            ymax_str = ent_ymax.get().strip()
+
+            if not (xmin_str and xmax_str and ymin_str and ymax_str):
+                return
+
+            xmin = float(xmin_str)
+            xmax = float(xmax_str)
+            ymin = float(ymin_str)
+            ymax = float(ymax_str)
+
+            if xmin >= xmax:
+                messagebox.showerror("Error", f"X Min ({xmin}) must be less than X Max ({xmax}).")
+                return
+            if ymin >= ymax:
+                messagebox.showerror("Error", f"Y Min ({ymin}) must be less than Y Max ({ymax}).")
+                return
+
             self._apply_zoom(xmin, xmax, ymin, ymax)
         except ValueError:
-            messagebox.showerror("Error", "Invalid numerical input.")
+            messagebox.showerror("Error", "Invalid numerical input. Please enter valid numbers.")
 
     def _apply_color_scale(self):
         """Applies color scale from GUI fields."""
@@ -982,11 +1003,24 @@ class AxisAppMixin2:
         # Zoom
         xlim = ax.get_xlim()
         ylim = ax.get_ylim()
+
+        def _fmt_x(v):
+            if v is None: return ""
+            return f"{v:.2f}"
+
+        def _fmt_y(v):
+            if v is None: return ""
+            abs_v = abs(v)
+            if abs_v > 0 and (abs_v >= 1e6 or abs_v < 1e-4):
+                return f"{v:.5e}"
+            else:
+                return f"{v:.5f}"
+
         if AXIS_STATE.get('ent_xmin'):
-            AXIS_STATE['ent_xmin'].delete(0, tk.END); AXIS_STATE['ent_xmin'].insert(0, f"{xlim[0]:.2f}")
-            AXIS_STATE['ent_xmax'].delete(0, tk.END); AXIS_STATE['ent_xmax'].insert(0, f"{xlim[1]:.2f}")
-            AXIS_STATE['ent_ymin'].delete(0, tk.END); AXIS_STATE['ent_ymin'].insert(0, f"{ylim[0]:.2f}")
-            AXIS_STATE['ent_ymax'].delete(0, tk.END); AXIS_STATE['ent_ymax'].insert(0, f"{ylim[1]:.2f}")
+            AXIS_STATE['ent_xmin'].delete(0, tk.END); AXIS_STATE['ent_xmin'].insert(0, _fmt_x(xlim[0]))
+            AXIS_STATE['ent_xmax'].delete(0, tk.END); AXIS_STATE['ent_xmax'].insert(0, _fmt_x(xlim[1]))
+            AXIS_STATE['ent_ymin'].delete(0, tk.END); AXIS_STATE['ent_ymin'].insert(0, _fmt_y(ylim[0]))
+            AXIS_STATE['ent_ymax'].delete(0, tk.END); AXIS_STATE['ent_ymax'].insert(0, _fmt_y(ylim[1]))
             
         # Color Scale
         cur_buf = AXIS_STATE.get('CurBuf', 1)
@@ -1037,9 +1071,13 @@ class AxisAppMixin2:
         new_data = copy.deepcopy(data)
         d = new_data['d']
         
-        # Clip: Set values outside range to NaN (transparent)
-        mask = (d < min_val) | (d > max_val)
-        d[mask] = np.nan
+        # Clip image values:
+        # Values below min_val are set to min_val (lowest limit -> black)
+        # Values above max_val are set to max_val (highest limit -> white)
+        nan_mask = np.isnan(d)
+        d_clipped = np.clip(d, min_val, max_val)
+        d_clipped[nan_mask] = np.nan
+        new_data['d'] = d_clipped
         
         new_data['dl'] += f" (Clipped {min_val:.2f}-{max_val:.2f})"
         if 'source_buf' in new_data: del new_data['source_buf']
