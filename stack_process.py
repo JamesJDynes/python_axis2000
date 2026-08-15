@@ -40,6 +40,62 @@ try:
 except ImportError:
     AXIS_STATE = {}
 
+class EnergyCalDialog(tk.Toplevel):
+    """
+    Dedicated modal dialog for 1-point peak shift energy calibration.
+    Asks for both Initial (Measured) and True (Calibrated) energy values in a single window
+    that stays guaranteed on top of StackProcessDialog.
+    """
+    def __init__(self, parent, default_init, z_min, z_max):
+        super().__init__(parent)
+        self.title("Energy Calibration (Peak Shift)")
+        self.result = None
+        
+        self.transient(parent)
+        self.grab_set()
+        
+        tk.Label(self, text=f"Current Stack Energy Range: {z_min:.2f} to {z_max:.2f} eV", font=("Arial", 9, "bold"), fg="#1565c0").pack(padx=15, pady=(12, 6))
+        
+        f = tk.Frame(self)
+        f.pack(padx=15, pady=8)
+        
+        tk.Label(f, text="Initial / Measured Energy (eV):", anchor='e').grid(row=0, column=0, sticky='w', pady=4)
+        self.ent_init = tk.Entry(f, width=14)
+        self.ent_init.grid(row=0, column=1, padx=6, pady=4)
+        self.ent_init.insert(0, f"{default_init:.2f}")
+        
+        tk.Label(f, text="True / Calibrated Energy (eV):", anchor='e').grid(row=1, column=0, sticky='w', pady=4)
+        self.ent_true = tk.Entry(f, width=14)
+        self.ent_true.grid(row=1, column=1, padx=6, pady=4)
+        self.ent_true.insert(0, f"{default_init:.2f}")
+        self.ent_true.focus_set()
+        self.ent_true.select_range(0, tk.END)
+        
+        btn_frame = tk.Frame(self)
+        btn_frame.pack(pady=(8, 12))
+        
+        tk.Button(btn_frame, text="Apply Calibration", command=self.on_ok, bg="#e1f5fe", font=("Arial", 9, "bold"), width=16).pack(side=tk.LEFT, padx=5)
+        tk.Button(btn_frame, text="Cancel", command=self.destroy, width=10).pack(side=tk.LEFT, padx=5)
+        
+        self.bind("<Return>", lambda e: self.on_ok())
+        self.bind("<Escape>", lambda e: self.destroy())
+        
+        try:
+            self.geometry("+%d+%d" % (parent.winfo_rootx() + 80, parent.winfo_rooty() + 80))
+        except Exception:
+            pass
+            
+        self.wait_window(self)
+
+    def on_ok(self):
+        try:
+            init_val = float(self.ent_init.get())
+            true_val = float(self.ent_true.get())
+            self.result = (init_val, true_val)
+            self.destroy()
+        except ValueError:
+            messagebox.showerror("Error", "Invalid numerical input for energy values.", parent=self)
+
 class StackProcessDialog(tk.Toplevel):
     def __init__(self, parent, stack_data):
         super().__init__(parent)
@@ -94,7 +150,7 @@ class StackProcessDialog(tk.Toplevel):
 
 
     def add_constant(self):
-        val = simpledialog.askfloat("Add Constant", "Enter value to add to stack:")
+        val = simpledialog.askfloat("Add Constant", "Enter value to add to stack:", parent=self)
         if val is not None:
             self.d += val
             self.stack_data['d'] = self.d
@@ -103,7 +159,7 @@ class StackProcessDialog(tk.Toplevel):
             log(f"Added {val} to stack.")
 
     def subtract_constant(self):
-        val = simpledialog.askfloat("Subtract Constant", "Enter value to subtract from stack:")
+        val = simpledialog.askfloat("Subtract Constant", "Enter value to subtract from stack:", parent=self)
         if val is not None:
             self.d -= val
             self.stack_data['d'] = self.d
@@ -112,7 +168,7 @@ class StackProcessDialog(tk.Toplevel):
             log(f"Subtracted {val} from stack.")
 
     def multiply_constant(self):
-        val = simpledialog.askfloat("Multiply by Constant", "Enter value to multiply stack by:")
+        val = simpledialog.askfloat("Multiply by Constant", "Enter value to multiply stack by:", parent=self)
         if val is not None:
             self.d *= val
             self.stack_data['d'] = self.d
@@ -121,10 +177,10 @@ class StackProcessDialog(tk.Toplevel):
             log(f"Multiplied stack by {val}.")
 
     def divide_constant(self):
-        val = simpledialog.askfloat("Divide by Constant", "Enter value to divide stack by:")
+        val = simpledialog.askfloat("Divide by Constant", "Enter value to divide stack by:", parent=self)
         if val is not None:
             if val == 0:
-                messagebox.showerror("Error", "Division by zero!")
+                messagebox.showerror("Error", "Division by zero!", parent=self)
                 return
             self.d /= val
             self.stack_data['d'] = self.d
@@ -760,9 +816,9 @@ class StackProcessDialog(tk.Toplevel):
 
     def set_energy_axis(self):
         """Sets the energy axis (Z-axis) linearly."""
-        start_str = simpledialog.askstring("Set Energy Axis", "Enter Start Energy (eV):")
+        start_str = simpledialog.askstring("Set Energy Axis", "Enter Start Energy (eV):", parent=self)
         if not start_str: return
-        end_str = simpledialog.askstring("Set Energy Axis", "Enter End Energy (eV):")
+        end_str = simpledialog.askstring("Set Energy Axis", "Enter End Energy (eV):", parent=self)
         if not end_str: return
         
         try:
@@ -775,10 +831,10 @@ class StackProcessDialog(tk.Toplevel):
             
             self.reset_export_ranges()
             
-            messagebox.showinfo("Success", f"Energy axis set from {start} to {end} eV.")
+            messagebox.showinfo("Success", f"Energy axis set from {start} to {end} eV.", parent=self)
             
         except ValueError:
-            messagebox.showerror("Error", "Invalid number.")
+            messagebox.showerror("Error", "Invalid number.", parent=self)
 
     def calibrate_energy(self):
         """
@@ -792,40 +848,24 @@ class StackProcessDialog(tk.Toplevel):
 
         default_init = float(self.z_axis[self.current_idx]) if self.current_idx < len(self.z_axis) else float(self.z_axis[len(self.z_axis)//2])
         
-        init_str = simpledialog.askstring(
-            "Energy Calibration (Peak Shift)", 
-            f"Current Stack Energy Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV\n\nEnter Initial / Measured Energy Point (eV):",
-            initialvalue=f"{default_init:.2f}"
-        )
-        if not init_str: return
+        dlg = EnergyCalDialog(self, default_init, self.z_axis[0], self.z_axis[-1])
+        if not dlg.result: return
         
-        true_str = simpledialog.askstring(
-            "Energy Calibration (Peak Shift)",
-            f"Initial Measured Energy: {init_str} eV\n\nEnter True / Calibrated Energy Point (eV):",
-            initialvalue=init_str
-        )
-        if not true_str: return
+        init_e, true_e = dlg.result
+        dE = true_e - init_e
         
-        try:
-            init_e = float(init_str)
-            true_e = float(true_str)
-            dE = true_e - init_e
+        # Apply rigid offset to all points in z_axis (no scaling / no stretching)
+        self.z_axis = self.z_axis + dE
+        self.stack_data['z'] = self.z_axis
+        
+        # Sync active extracted spectrum x-axis if present
+        if self.current_result and isinstance(self.current_result, dict) and 'x' in self.current_result:
+            self.current_result['x'] = self.z_axis
             
-            # Apply rigid offset to all points in z_axis (no scaling / no stretching)
-            self.z_axis = self.z_axis + dE
-            self.stack_data['z'] = self.z_axis
-            
-            # Sync active extracted spectrum x-axis if present
-            if self.current_result and isinstance(self.current_result, dict) and 'x' in self.current_result:
-                self.current_result['x'] = self.z_axis
-                
-            self.reset_export_ranges()
-            
-            log(f"Energy Calibrated: Shifted stack Z-axis by {dE:+.4f} eV ({init_e:.4f} -> {true_e:.4f} eV). New range: [{self.z_axis[0]:.2f}, {self.z_axis[-1]:.2f}] eV")
-            messagebox.showinfo("Energy Calibration", f"Energy axis shifted by {dE:+.4f} eV.\n\nPrevious Point: {init_e:.4f} eV\nNew Point: {true_e:.4f} eV\n\nNew Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV")
-            
-        except ValueError:
-            messagebox.showerror("Error", "Invalid numerical input for energy values.")
+        self.reset_export_ranges()
+        
+        log(f"Energy Calibrated: Shifted stack Z-axis by {dE:+.4f} eV ({init_e:.4f} -> {true_e:.4f} eV). New range: [{self.z_axis[0]:.2f}, {self.z_axis[-1]:.2f}] eV")
+        messagebox.showinfo("Energy Calibration", f"Energy axis shifted by {dE:+.4f} eV.\n\nPrevious Point: {init_e:.4f} eV\nNew Point: {true_e:.4f} eV\n\nNew Range: {self.z_axis[0]:.2f} to {self.z_axis[-1]:.2f} eV", parent=self)
 
     def load_I0_spectrum(self):
         """Loads an I0 spectrum from a text file."""
