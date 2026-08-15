@@ -44,6 +44,8 @@ class StackProcessDialog(tk.Toplevel):
     def __init__(self, parent, stack_data):
         super().__init__(parent)
         self.title("Stack Process")
+        self.geometry("1100x850")
+        self.minsize(950, 700)
         self.stack_data = stack_data
         self.current_idx = 0
         
@@ -506,16 +508,16 @@ class StackProcessDialog(tk.Toplevel):
         self.btn_save_all_axb.pack(side=tk.LEFT, padx=1, expand=True, fill=tk.X)
 
         spec_frame = tk.Frame(main_frame)
-        spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
+        spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True, pady=(2, 5))
         
-        self.fig_spec = plt.Figure(figsize=(5, 1.2)) # Reduced height
+        self.fig_spec = plt.Figure(figsize=(6, 2.2))
+        self.fig_spec.subplots_adjust(bottom=0.28, left=0.12, right=0.96, top=0.88)
         self.ax_spec = self.fig_spec.add_subplot(111)
         self.canvas_spec = FigureCanvasTkAgg(self.fig_spec, master=spec_frame)
-        self.canvas_spec.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+        self.canvas_spec.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         
         toolbar = NavigationToolbar2Tk(self.canvas_spec, spec_frame)
         toolbar.update()
-        self.canvas_spec.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
     def on_slider(self, value):
         self.current_idx = int(value)
@@ -1079,6 +1081,7 @@ class StackProcessDialog(tk.Toplevel):
             
         self.ax_spec.set_xlabel(self.stack_data.get('zl', 'Energy (eV)'))
         self.ax_spec.grid(True)
+        self.fig_spec.subplots_adjust(bottom=0.28, left=0.12, right=0.96, top=0.88)
         
         # Only show legend if we actually plotted something with a label
         handles, labels = self.ax_spec.get_legend_handles_labels()
