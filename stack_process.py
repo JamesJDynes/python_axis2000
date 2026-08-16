@@ -576,8 +576,8 @@ class StackProcessDialog(tk.Toplevel):
         spec_frame = tk.Frame(main_frame)
         spec_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True, pady=(2, 5))
         
-        self.fig_spec = plt.Figure(figsize=(6, 2.2))
-        self.fig_spec.subplots_adjust(bottom=0.28, left=0.12, right=0.96, top=0.88)
+        self.fig_spec = plt.Figure(figsize=(6, 2.4))
+        self.fig_spec.subplots_adjust(bottom=0.25, left=0.10, right=0.96, top=0.80)
         self.ax_spec = self.fig_spec.add_subplot(111)
         self.canvas_spec = FigureCanvasTkAgg(self.fig_spec, master=spec_frame)
         self.canvas_spec.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
@@ -1118,7 +1118,7 @@ class StackProcessDialog(tk.Toplevel):
             
             self.ax_spec.plot(self.z_axis, od, 'k-', label='OD = -ln(I/I0)')
             self.ax_spec.set_ylabel('Optical Density')
-            self.ax_spec.set_title(f"OD: {self.spectrum_I['label']} / {self.spectrum_I0['label']}")
+            self.ax_spec.set_title(f"OD: {self.spectrum_I['label']} / {self.spectrum_I0['label']}", fontsize=9.5, pad=6)
             
             self.current_result = {
                 't': '1d',
@@ -1132,7 +1132,7 @@ class StackProcessDialog(tk.Toplevel):
         elif self.spectrum_I:
             self.ax_spec.plot(self.z_axis, self.spectrum_I['data'], 'b-', label='I (Sample)')
             self.ax_spec.set_ylabel('Intensity')
-            self.ax_spec.set_title(f"I: {self.spectrum_I['label']}")
+            self.ax_spec.set_title(f"I: {self.spectrum_I['label']}", fontsize=9.5, pad=6)
             
             self.current_result = {
                 't': '1d',
@@ -1146,7 +1146,7 @@ class StackProcessDialog(tk.Toplevel):
         elif self.spectrum_I0:
             self.ax_spec.plot(self.z_axis, self.spectrum_I0['data'], 'r--', label='I0 (Ref)')
             self.ax_spec.set_ylabel('Intensity')
-            self.ax_spec.set_title(f"I0: {self.spectrum_I0['label']}")
+            self.ax_spec.set_title(f"I0: {self.spectrum_I0['label']}", fontsize=9.5, pad=6)
             
             self.current_result = {
                 't': '1d',
@@ -1159,7 +1159,7 @@ class StackProcessDialog(tk.Toplevel):
             
         self.ax_spec.set_xlabel(self.stack_data.get('zl', 'Energy (eV)'))
         self.ax_spec.grid(True)
-        self.fig_spec.subplots_adjust(bottom=0.28, left=0.12, right=0.96, top=0.88)
+        self.fig_spec.subplots_adjust(bottom=0.25, left=0.10, right=0.96, top=0.80)
         
         # Only show legend if we actually plotted something with a label
         handles, labels = self.ax_spec.get_legend_handles_labels()
