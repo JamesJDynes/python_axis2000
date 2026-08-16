@@ -34,6 +34,40 @@ def axb_load(filename=None, silent=False):
         if not silent: print("Load cancelled or file not found.")
         return 0
 
+    # Support ASCII .roi threshold text files
+    if filename.lower().endswith('.roi'):
+        try:
+            min_val, max_val = None, None
+            with open(filename, 'r', encoding='utf-8', errors='ignore') as f_roi:
+                for line in f_roi:
+                    if line.lower().startswith('min:'): min_val = float(line.split(':')[1].strip())
+                    elif line.lower().startswith('max:'): max_val = float(line.split(':')[1].strip())
+            
+            if min_val is not None and max_val is not None:
+                from axis_com import AXIS_STATE
+                cur_buf = AXIS_STATE.get('CurBuf', 1)
+                ref_data = AXIS_STATE.get('Data', {}).get(cur_buf)
+                if (not ref_data or ref_data.get('t') != '2d') and AXIS_STATE.get('Stack'):
+                    stk = AXIS_STATE['Stack']
+                    avg_img = np.mean(stk['d'], axis=2)
+                    ref_data = {'t': '2d', 'd': avg_img, 'x': stk.get('x', np.arange(avg_img.shape[0])), 'y': stk.get('y', np.arange(avg_img.shape[1]))}
+                
+                if ref_data and ref_data.get('t') == '2d':
+                    img = ref_data['d']
+                    mask_d = ((img >= min_val) & (img <= max_val)).astype(np.float32)
+                    return {
+                        't': '2d',
+                        'd': mask_d,
+                        'x': ref_data.get('x', np.arange(mask_d.shape[0])),
+                        'y': ref_data.get('y', np.arange(mask_d.shape[1])),
+                        'xl': ref_data.get('xl', 'X'),
+                        'yl': ref_data.get('yl', 'Y'),
+                        'dl': f"ROI ({min_val:.2f}-{max_val:.2f})"
+                    }
+        except Exception as e:
+            if not silent: print(f"Error parsing ROI file: {e}")
+            return 0
+
     if not silent: print(f"Reading from file: {filename}")
     
     try:

@@ -1017,6 +1017,127 @@ class AxisAppMixin2:
         except Exception as e:
             log(f"Error sending mask to buffer: {e}")
 
+    def _load_mask_to_buffer(self, filename=None, buf_num=None):
+        """
+        Loads a saved Mask image (.axb, .png, .tif) or ROI threshold file (.roi)
+        into an aXis2000 image buffer (Buffers 1-9).
+        """
+        if not filename:
+            filename = filedialog.askopenfilename(
+                title="Select Mask or ROI File",
+                filetypes=[
+                    ("Mask/ROI files", "*.axb *.roi *.png *.tif *.tiff"),
+                    ("AXIS Binary Mask", "*.axb"),
+                    ("ROI threshold text file", "*.roi"),
+                    ("Graphics Mask", "*.png *.tif *.tiff"),
+                    ("All files", "*.*")
+                ]
+            )
+        if not filename or not os.path.exists(filename):
+            return
+
+        from axb_load import axb_load
+        from img_load import img_load
+        from tif_load import tif_load
+        from plotbuf import PlotBuf
+
+        ext = os.path.splitext(filename)[1].lower()
+        data_dict = None
+
+        if ext == '.roi':
+            # Parse ROI threshold text file (Min: x, Max: y)
+            min_val, max_val = None, None
+            try:
+                with open(filename, 'r', encoding='utf-8', errors='ignore') as f:
+                    for line in f:
+                        if line.lower().startswith('min:'):
+                            min_val = float(line.split(':')[1].strip())
+                        elif line.lower().startswith('max:'):
+                            max_val = float(line.split(':')[1].strip())
+            except Exception as e:
+                messagebox.showerror("Error", f"Could not parse ROI file {filename}: {e}")
+                return
+
+            if min_val is None or max_val is None:
+                messagebox.showerror("Error", f"Invalid ROI file format in {filename}. Expected 'Min:' and 'Max:' lines.")
+                return
+
+            # Find reference 2D image to apply threshold to
+            cur_buf = AXIS_STATE.get('CurBuf', 1)
+            ref_data = AXIS_STATE['Data'][cur_buf] if (0 <= cur_buf < len(AXIS_STATE['Data'])) else None
+            if not ref_data or ref_data.get('t') != '2d':
+                # Try finding any buffer with 2D image
+                for b in range(1, len(AXIS_STATE['Data'])):
+                    if AXIS_STATE['Data'][b] and isinstance(AXIS_STATE['Data'][b], dict) and AXIS_STATE['Data'][b].get('t') == '2d':
+                        ref_data = AXIS_STATE['Data'][b]
+                        break
+
+            # If no buffer image, check active stack
+            if (not ref_data or ref_data.get('t') != '2d') and AXIS_STATE.get('Stack'):
+                stk = AXIS_STATE['Stack']
+                avg_img = np.mean(stk['d'], axis=2)
+                ref_data = {
+                    't': '2d',
+                    'd': avg_img,
+                    'x': stk.get('x', np.arange(avg_img.shape[0])),
+                    'y': stk.get('y', np.arange(avg_img.shape[1])),
+                    'xl': stk.get('xl', 'X'),
+                    'yl': stk.get('yl', 'Y')
+                }
+
+            if not ref_data or ref_data.get('t') != '2d':
+                messagebox.showerror("Error", "No active 2D image or stack available to apply ROI threshold to.")
+                return
+
+            img = ref_data['d']
+            mask_d = ((img >= min_val) & (img <= max_val)).astype(np.float32)
+
+            data_dict = {
+                't': '2d',
+                'd': mask_d,
+                'x': ref_data.get('x', np.arange(mask_d.shape[0])),
+                'y': ref_data.get('y', np.arange(mask_d.shape[1])),
+                'xl': ref_data.get('xl', 'X'),
+                'yl': ref_data.get('yl', 'Y'),
+                'dl': f"ROI ({min_val:.2f}-{max_val:.2f})",
+                'path': filename
+            }
+
+        elif ext == '.axb':
+            data_dict = axb_load(filename, silent=True)
+        elif ext in ('.png', '.jpg', '.jpeg'):
+            data_dict = img_load(filename, values=True)
+        elif ext in ('.tif', '.tiff'):
+            data_dict = tif_load(filename, values=True)
+
+        if not isinstance(data_dict, dict) or data_dict.get('t') != '2d':
+            messagebox.showerror("Error", f"Failed to load valid 2D mask from {filename}.")
+            return
+
+        if buf_num is None:
+            default_buf = AXIS_STATE.get('CurBuf', 1)
+            if default_buf == 0: default_buf = 1
+            buf_num = simpledialog.askinteger(
+                "Load Mask into Buffer",
+                "Enter target Buffer Number (1-9):",
+                initialvalue=default_buf,
+                minvalue=1,
+                maxvalue=9
+            )
+
+        if not buf_num:
+            return
+
+        AXIS_STATE['Data'][buf_num] = data_dict
+        AXIS_STATE['Label'][buf_num] = f" {buf_num}  Mask ({os.path.basename(filename)})"
+        AXIS_STATE['CurBuf'] = buf_num
+
+        self._update_buffer_labels()
+        self._update_thumbnails()
+        PlotBuf(buf_num)
+        log(f"Loaded Mask/ROI from {filename} into Buffer {buf_num}")
+        messagebox.showinfo("Success", f"Loaded Mask/ROI into Buffer {buf_num}.")
+
     def _open_stack_align(self):
         """Opens the Stack Alignment dialog."""
         stack = AXIS_STATE.get('Stack')
@@ -2129,6 +2250,7 @@ class AxisAppMixin2:
         read_images_menu = tk.Menu(read_menu, tearoff=0); read_menu.add_cascade(label="Images", menu=read_images_menu)
         read_images_menu.add_command(label="AXIS", command=lambda: self._load_data(axb_load))
         read_images_menu.add_command(label="Raw Binary", command=lambda: self._load_data(read_raw_image))
+        read_images_menu.add_command(label="Mask / ROI File (.axb, .roi)", command=self._load_mask_to_buffer)
         read_images_graphics_menu = tk.Menu(read_images_menu, tearoff=0); read_images_menu.add_cascade(label="Graphics", menu=read_images_graphics_menu)
         read_images_graphics_menu.add_command(label="PNG", command=lambda: self._load_data(img_load, values=True))
         read_images_graphics_menu.add_command(label="TIF", command=lambda: self._load_data(tif_load, values=True))
@@ -2217,6 +2339,8 @@ class AxisAppMixin2:
         images_mask_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Generate Mask", menu=images_mask_menu)
         images_mask_menu.add_command(label="Threshold", command=self._open_mask_threshold)
         images_mask_menu.add_command(label="Minimum", command=self._open_mask_minimum)
+        images_mask_menu.add_separator()
+        images_mask_menu.add_command(label="Read Saved Mask/ROI to Buffer", command=self._load_mask_to_buffer)
         
         images_cmap_menu = tk.Menu(images_menu, tearoff=0); images_menu.add_cascade(label="Colormap", menu=images_cmap_menu)
         cmaps = [
