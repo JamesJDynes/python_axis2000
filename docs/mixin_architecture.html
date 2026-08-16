@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mixin Architecture - aXis2000 Manual</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #24292e;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px 30px;
+            background-color: #ffffff;
+        }
+        header {
+            border-bottom: 2px solid #e1e4e8;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+        header a {
+            color: #0366d6;
+            text-decoration: none;
+            font-weight: bold;
+            margin-right: 15px;
+        }
+        h1, h2, h3, h4, h5, h6 {
+            color: #1565c0;
+            margin-top: 24px;
+            margin-bottom: 16px;
+            font-weight: 600;
+        }
+        h1 { font-size: 2em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        h2 { font-size: 1.5em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        a { color: #0366d6; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        code { background-color: rgba(27,31,35,0.05); padding: 0.2em 0.4em; border-radius: 3px; font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 85%; }
+        pre { background-color: #f6f8fa; padding: 16px; overflow: auto; border-radius: 6px; }
+        pre code { background-color: transparent; padding: 0; }
+        table { border-collapse: collapse; width: 100%; margin: 15px 0; }
+        th, td { border: 1px solid #dfe2e5; padding: 8px 13px; text-align: left; }
+        th { background-color: #f6f8fa; font-weight: bold; }
+        tr:nth-child(even) { background-color: #f8f9fa; }
+        hr { height: 0.25em; padding: 0; margin: 24px 0; background-color: #e1e4e8; border: 0; }
+        blockquote { padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; margin: 0; }
+        .nav-bar { background-color: #f1f8ff; padding: 10px 15px; border-radius: 6px; border: 1px solid #c8e1ff; margin-bottom: 25px; }
+    </style>
+</head>
+<body>
+    <div class="nav-bar">
+        📖 <strong>aXis2000 Manual</strong> &nbsp;|&nbsp; 
+        <a href="index.html">Home</a> &bull;
+        <a href="getting_started.html">Getting Started</a> &bull;
+        <a href="stack_processing.html">Stack Processing</a> &bull;
+        <a href="alignment_guide.html">Alignment</a> &bull;
+        <a href="filters_and_smoothing.html">Filters</a> &bull;
+        <a href="pca_ca_analysis.html">PCA / CA</a> &bull;
+        <a href="file_formats.html">Formats</a>
+    </div>
+    <h1 id="axis2000-mixin-architecture-overview">aXis2000 Mixin Architecture Overview</h1>
+<p><code>axis_app_mixins_1.py</code> and <code>axis_app_mixins_2.py</code> are both "Mixin" classes designed to help organize the main <code>aXis2000</code> application codebase.</p>
+<p>Because the main application (<code>axis_app.py</code>) manages a vast array of features, placing all methods into a single class file would result in a massive, unreadable monolithic file. To solve this, the developers employed the <strong>Mixin Pattern</strong>, splitting the functionality into these two smaller files that are combined via multiple inheritance when the application runs.</p>
+<p>Here is how the application logic is divided based on the feature sets they handle:</p>
+<h2 id="axis_app_mixins_1py"><code>axis_app_mixins_1.py</code></h2>
+<p>This file focuses primarily on <strong>Data Manipulation, Mathematics, and Plot Formatting</strong>.</p>
+<p>Key responsibilities include:</p>
+<ul>
+<li><strong>Math Operations</strong>: Houses the logic for spectra math and 2D image math (e.g., Adding, Subtracting, Multiplying, and Dividing buffers).</li>
+<li><strong>Overplotting</strong>: Contains the logic for rendering multiple 1D spectra overlaid on top of each other.</li>
+<li><strong>Calibration</strong>: Manages the application of X/Y scale and offset adjustments to data.</li>
+<li><strong>RGB Composites</strong>: Responsible for combining 3 separate dataset images into a single Red-Green-Blue image buffer.</li>
+</ul>
+<h2 id="axis_app_mixins_2py"><code>axis_app_mixins_2.py</code></h2>
+<p>This file is significantly larger and handles <strong>Advanced Analysis, Metadata, and Exporting</strong>.</p>
+<p>Key responsibilities include:</p>
+<ul>
+<li><strong>Stack & Curve Fitting</strong>: Functions for fitting reference spectra to 3D stacks and 1D lines.</li>
+<li><strong>Masking & Alignment</strong>: Applying threshold masks to datasets and aligning spatial Z-stacks.</li>
+<li><strong>Saving & Exporting</strong>: The core logic for saving buffer data into various external formats like PNG, JPG, TIFF, CSV, XAS, and SPC.</li>
+<li><strong>Clipboard Functionality</strong>: Contains the <code>_copy_to_clipboard</code> and <code>_copy_data_to_clipboard</code> logic for moving plots and text out of the application.</li>
+<li><strong>Transformations & Metadata</strong>: Fixing image distortion, transposing axes, setting visual aspect ratios, converting images to Optical Density (OD), and viewing structural metadata.</li>
+</ul>
+<h2 id="summary">Summary</h2>
+<p>While both files serve the exact same structural purpose for the application framework, they are carefully separated to keep standard mathematical and plotting routines (Mixin 1) decoupled from complex analysis algorithms and file I/O exporting (Mixin 2).</p>
+</body>
+</html>

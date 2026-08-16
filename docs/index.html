@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Index - aXis2000 Manual</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #24292e;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px 30px;
+            background-color: #ffffff;
+        }
+        header {
+            border-bottom: 2px solid #e1e4e8;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+        header a {
+            color: #0366d6;
+            text-decoration: none;
+            font-weight: bold;
+            margin-right: 15px;
+        }
+        h1, h2, h3, h4, h5, h6 {
+            color: #1565c0;
+            margin-top: 24px;
+            margin-bottom: 16px;
+            font-weight: 600;
+        }
+        h1 { font-size: 2em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        h2 { font-size: 1.5em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        a { color: #0366d6; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        code { background-color: rgba(27,31,35,0.05); padding: 0.2em 0.4em; border-radius: 3px; font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 85%; }
+        pre { background-color: #f6f8fa; padding: 16px; overflow: auto; border-radius: 6px; }
+        pre code { background-color: transparent; padding: 0; }
+        table { border-collapse: collapse; width: 100%; margin: 15px 0; }
+        th, td { border: 1px solid #dfe2e5; padding: 8px 13px; text-align: left; }
+        th { background-color: #f6f8fa; font-weight: bold; }
+        tr:nth-child(even) { background-color: #f8f9fa; }
+        hr { height: 0.25em; padding: 0; margin: 24px 0; background-color: #e1e4e8; border: 0; }
+        blockquote { padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; margin: 0; }
+        .nav-bar { background-color: #f1f8ff; padding: 10px 15px; border-radius: 6px; border: 1px solid #c8e1ff; margin-bottom: 25px; }
+    </style>
+</head>
+<body>
+    <div class="nav-bar">
+        📖 <strong>aXis2000 Manual</strong> &nbsp;|&nbsp; 
+        <a href="index.html">Home</a> &bull;
+        <a href="getting_started.html">Getting Started</a> &bull;
+        <a href="stack_processing.html">Stack Processing</a> &bull;
+        <a href="alignment_guide.html">Alignment</a> &bull;
+        <a href="filters_and_smoothing.html">Filters</a> &bull;
+        <a href="pca_ca_analysis.html">PCA / CA</a> &bull;
+        <a href="file_formats.html">Formats</a>
+    </div>
+    <h1 id="welcome-to-axis2000">Welcome to aXis2000</h1>
+<p><strong>aXis2000</strong> is a specialized tool for the analysis of X-ray images and spectra. It is widely used in the synchrotron radiation community for processing data from Scanning Transmission X-ray Microscopy (STXM), Photoemission Electron Microscopy (PEEM), and Scanning Gradient Microscopy (SGM).</p>
+<p>This manual provides comprehensive guides for everything from initial installation to advanced chemical phase mapping.</p>
+<hr>
+<h2 id="-where-to-start">🛠️ Where to Start?</h2>
+<p>If you are a new user, start with the <a href="getting_started.html">Getting Started</a> guide to set up your Python environment and launch the software.</p>
+<h3 id="-core-workflows">🌊 Core Workflows</h3>
+<ul>
+<li>  <strong><a href="stack_processing.html">Stack Processing</a></strong>: Learn how to load data and convert transmitted intensity to Optical Density (OD).</li>
+<li>  <strong><a href="alignment_guide.html">Alignment</a></strong>: Correct for sample drift during long acquisitions using sub-pixel tracking.</li>
+<li>  <strong><a href="image_repair.html">Image Repair</a></strong>: Clean up artifacts, "zits," and line noise in your raw data.</li>
+<li>  <strong><a href="filters_and_smoothing.html">Filters & Smoothing</a></strong>: Comparison of Point-binning, Savitzky-Golay, Median, and Lee filtering methods.</li>
+</ul>
+<h3 id="-advanced-analysis">🧪 Advanced Analysis</h3>
+<ul>
+<li>  <strong><a href="pca_ca_analysis.html">PCA & Cluster Analysis</a></strong>: Decompose complex hyperspectral stacks into chemical components.</li>
+</ul>
+<hr>
+<h2 id="-scientific-background">🧬 Scientific Background</h2>
+<p>aXis2000 was originally developed by <strong>Adam P. Hitchcock</strong> at McMaster University. This Python version continues that legacy, providing an open-source, modernized framework for the next generation of X-ray science.</p>
+<p>For a deep dive into the underlying physics and traditional workflows, you can also refer to the original <a href="../axis2000.pdf">axis2000.pdf</a> included in the repository.</p>
+<hr>
+<p>!!! note</p>
+<p>    This documentation is a work in progress. If you encounter issues or have feature requests, please contribute via the <a href="https://github.com/JamesJDynes/python_axis2000">GitHub Repository</a>.</p>
+</body>
+</html>

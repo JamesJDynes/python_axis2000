@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Repair - aXis2000 Manual</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #24292e;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px 30px;
+            background-color: #ffffff;
+        }
+        header {
+            border-bottom: 2px solid #e1e4e8;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+        header a {
+            color: #0366d6;
+            text-decoration: none;
+            font-weight: bold;
+            margin-right: 15px;
+        }
+        h1, h2, h3, h4, h5, h6 {
+            color: #1565c0;
+            margin-top: 24px;
+            margin-bottom: 16px;
+            font-weight: 600;
+        }
+        h1 { font-size: 2em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        h2 { font-size: 1.5em; border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+        a { color: #0366d6; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        code { background-color: rgba(27,31,35,0.05); padding: 0.2em 0.4em; border-radius: 3px; font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 85%; }
+        pre { background-color: #f6f8fa; padding: 16px; overflow: auto; border-radius: 6px; }
+        pre code { background-color: transparent; padding: 0; }
+        table { border-collapse: collapse; width: 100%; margin: 15px 0; }
+        th, td { border: 1px solid #dfe2e5; padding: 8px 13px; text-align: left; }
+        th { background-color: #f6f8fa; font-weight: bold; }
+        tr:nth-child(even) { background-color: #f8f9fa; }
+        hr { height: 0.25em; padding: 0; margin: 24px 0; background-color: #e1e4e8; border: 0; }
+        blockquote { padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; margin: 0; }
+        .nav-bar { background-color: #f1f8ff; padding: 10px 15px; border-radius: 6px; border: 1px solid #c8e1ff; margin-bottom: 25px; }
+    </style>
+</head>
+<body>
+    <div class="nav-bar">
+        📖 <strong>aXis2000 Manual</strong> &nbsp;|&nbsp; 
+        <a href="index.html">Home</a> &bull;
+        <a href="getting_started.html">Getting Started</a> &bull;
+        <a href="stack_processing.html">Stack Processing</a> &bull;
+        <a href="alignment_guide.html">Alignment</a> &bull;
+        <a href="filters_and_smoothing.html">Filters</a> &bull;
+        <a href="pca_ca_analysis.html">PCA / CA</a> &bull;
+        <a href="file_formats.html">Formats</a>
+    </div>
+    <h1 id="image-repair--cleaning">Image Repair & Cleaning</h1>
+<p>Experimental data often contains artifacts such as cosmic ray spikes ("zits"), detector readout lines, or missing regions. aXis2000 provides an interactive <strong>Image Repair Dashboard</strong> to clean your data professionally.</p>
+<hr>
+<h2 id="-point-repair-despiking">🩹 Point Repair (Despiking)</h2>
+<p>Used for removing isolated bad pixels.</p>
+<p>1.  Open the <strong>Image Repair</strong> tool.</p>
+<p>2.  Go to the <strong>Point</strong> tab.</p>
+<p>3.  Choose a method: <strong>Local Median</strong> (most common) or <strong>Local Average</strong>.</p>
+<p>4.  Click <strong>Pick Point on Image</strong>.</p>
+<p>5.  Click on any bright/dark artifact in the main viewer to "heal" it using the neighborhood pixels.</p>
+<h2 id="-line-repair">🧵 Line Repair</h2>
+<p>Used for removing horizontal or vertical readout streaks.</p>
+<p>1.  Go to the <strong>Line</strong> tab.</p>
+<p>2.  Set the orientation (<strong>Horizontal</strong> for rows, <strong>Vertical</strong> for columns).</p>
+<p>3.  Choose how to fill the line: <strong>Average Neighbors</strong> or <strong>Copy Prev/Next</strong>.</p>
+<p>4.  Click <strong>Pick Line on Image</strong> and click on the artifact in the viewer.</p>
+<hr>
+<h2 id="-region-healing-inpaint">🖼️ Region Healing (Inpaint)</h2>
+<p>Used for larger damaged areas or obscuring features.</p>
+<p>1.  Go to the <strong>Region</strong> tab.</p>
+<p>2.  Click <strong>Select Region (Box)</strong>.</p>
+<p>3.  Drag a rectangle over the damaged area in the main viewer.</p>
+<p>4.  aXis2000 will "inpaint" the area using the median value of its boundary pixels.</p>
+<hr>
+<h2 id="-automated-despiking">⚡ Automated Despiking</h2>
+<p>For large stacks with widespread statistical noise (salt-and-pepper noise):</p>
+<p>1.  Go to the <strong>Auto</strong> tab.</p>
+<p>2.  Set the <strong>Z-Threshold (Sigma)</strong>. Typical values are between 3.0 and 6.0.</p>
+<ul>
+<li>  <em>Lower Sigma</em> = more aggressive cleaning (risk of blurring real features).</li>
+<li>  <em>Higher Sigma</em> = only the most extreme spikes are removed.</li>
+</ul>
+<p>3.  Click <strong>Run Auto Despike</strong>.</p>
+<p>!!! warning</p>
+<p>    Automated despiking applies to the currently displayed image or the filtered subset. Always check a few slices before applying to a large saved volume.</p>
+</body>
+</html>
