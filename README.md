@@ -30,7 +30,17 @@ Originally developed in IDL by Adam P. Hitchcock (McMaster University), this Pyt
 
 ---
 
-## 📦 Installation
+## 📦 Installation & Getting Started
+
+### ⚡ Quick Launch (Windows Standalone Executable)
+No Python installation required!
+1. Go to the [aXis2000 GitHub Releases](https://github.com/JamesJDynes/python_axis2000/releases) page.
+2. Under **Assets**, click **`aXis2000.exe`** to download.
+3. Double-click **`aXis2000.exe`** to run.
+
+---
+
+### 🐍 Running from Python Source Code
 
 ### Prerequisites
 *   **Python 3.8+**

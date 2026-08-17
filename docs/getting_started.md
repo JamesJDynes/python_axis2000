@@ -9,9 +9,20 @@ This guide covers how to set up your environment and launch aXis2000 for the fir
 *   **Operating System**: Windows, macOS, or Linux.
 *   **Python**: Version 3.8 or higher is recommended.
 
-## 🛠️ Installation
+## 🛠️ Installation & Launch
 
-### 1. Environment Setup
+### Option 1: Standalone Windows Executable (No Python Required)
+If you are on Windows and do not want to install Python or manage dependencies:
+1. Visit the [aXis2000 GitHub Releases](https://github.com/JamesJDynes/python_axis2000/releases) page.
+2. Under the latest Release (e.g., `v1.1.0`), navigate to the **Assets** section.
+3. Download **`aXis2000.exe`**.
+4. Double-click **`aXis2000.exe`** to launch the application immediately!
+
+---
+
+### Option 2: Running from Python Source Code
+
+#### 1. Environment Setup
 It is highly recommended to use a virtual environment or a Conda environment to avoid dependency conflicts.
 
 **Using venv:**
