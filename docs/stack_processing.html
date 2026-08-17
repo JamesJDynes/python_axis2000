@@ -106,6 +106,13 @@
 <li><strong>2-Point Scale & Shift</strong>: Applies scale factor and offset when two reference peaks are known ($E_{\text{new}} = m \cdot E_{\text{old}} + c$).</li>
 </ul>
 <hr>
+<h2 id="-loading-saved-masks--rois-into-buffers">🎭 Loading Saved Masks & ROIs into Buffers</h2>
+<p>Saved ROI threshold files (<code>.roi</code>) and 2D binary mask images (<code>.axb</code>, <code>.png</code>, <code>.tif</code>) can be loaded directly into any image buffer (Buffers 1–9):</p>
+<p>1. Go to <strong>Read -> Images -> Mask / ROI File (.axb, .roi)</strong> or <strong>Images -> Generate Mask -> Read Saved Mask/ROI to Buffer</strong>.</p>
+<p>2. Select your saved <code>.roi</code> text file or <code>.axb</code> mask image.</p>
+<p>3. Select which target <strong>Buffer (1–9)</strong> to load it into.</p>
+<p>4. For <code>.roi</code> files: aXis2000 parses the <code>Min</code> and <code>Max</code> threshold limits, applies them to your current 2D image or active stack, and creates a 2D binary mask image ($0.0$ / $1.0$) in the selected buffer.</p>
+<hr>
 <h2 id="-saving-your-progress">💾 Saving Your Progress</h2>
 <p>The processed stack can be saved as an <code>.ncb</code> (Network Common Data Form) binary file for future sessions. </p>
 <p>!!! warning</p>

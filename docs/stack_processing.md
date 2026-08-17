@@ -62,6 +62,17 @@ For 1D extracted spectra, spectrum calibration is available via **Operations -> 
 
 ---
 
+## 🎭 Loading Saved Masks & ROIs into Buffers
+
+Saved ROI threshold files (`.roi`) and 2D binary mask images (`.axb`, `.png`, `.tif`) can be loaded directly into any image buffer (Buffers 1–9):
+
+1. Go to **Read -> Images -> Mask / ROI File (.axb, .roi)** or **Images -> Generate Mask -> Read Saved Mask/ROI to Buffer**.
+2. Select your saved `.roi` text file or `.axb` mask image.
+3. Select which target **Buffer (1–9)** to load it into.
+4. For `.roi` files: aXis2000 parses the `Min` and `Max` threshold limits, applies them to your current 2D image or active stack, and creates a 2D binary mask image ($0.0$ / $1.0$) in the selected buffer.
+
+---
+
 ## 💾 Saving Your Progress
 The processed stack can be saved as an `.ncb` (Network Common Data Form) binary file for future sessions. 
 
