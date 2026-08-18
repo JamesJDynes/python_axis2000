@@ -1022,14 +1022,27 @@ class AxisAppMixin2:
         Loads a saved Mask image (.axb, .png, .tif) or ROI threshold file (.roi)
         into an aXis2000 image buffer (Buffers 1-9).
         """
+        # Pre-check if any 2D image or stack is available
+        has_2d_base = False
+        cur_buf = AXIS_STATE.get('CurBuf', 1)
+        if 0 <= cur_buf < len(AXIS_STATE['Data']) and AXIS_STATE['Data'][cur_buf] and AXIS_STATE['Data'][cur_buf].get('t') == '2d':
+            has_2d_base = True
+        else:
+            for b in range(1, len(AXIS_STATE['Data'])):
+                if AXIS_STATE['Data'][b] and isinstance(AXIS_STATE['Data'][b], dict) and AXIS_STATE['Data'][b].get('t') == '2d':
+                    has_2d_base = True
+                    break
+        if not has_2d_base and AXIS_STATE.get('Stack'):
+            has_2d_base = True
+
         if not filename:
             filename = filedialog.askopenfilename(
-                title="Select Mask or ROI File",
+                title="Select Mask Image (.axb) or ROI Threshold (.roi)",
                 filetypes=[
-                    ("Mask/ROI files", "*.axb *.roi *.png *.tif *.tiff"),
-                    ("AXIS Binary Mask", "*.axb"),
-                    ("ROI threshold text file", "*.roi"),
-                    ("Graphics Mask", "*.png *.tif *.tiff"),
+                    ("Mask / ROI files", "*.axb *.roi *.png *.tif *.tiff"),
+                    ("AXIS Binary Mask Image (.axb)", "*.axb"),
+                    ("ROI Threshold Limits (.roi)", "*.roi"),
+                    ("Graphics Mask (.png, .tif)", "*.png *.tif *.tiff"),
                     ("All files", "*.*")
                 ]
             )
@@ -1045,6 +1058,15 @@ class AxisAppMixin2:
         data_dict = None
 
         if ext == '.roi':
+            if not has_2d_base:
+                messagebox.showwarning(
+                    "2D Base Image Required for .roi Files",
+                    "An .roi file contains intensity threshold limits (Min/Max), which must be applied to an active 2D image or stack.\n\n"
+                    "• If you have an .axb binary mask image, you can load it directly.\n"
+                    "• For .roi threshold files, please open your base 2D image (.axb) or stack FIRST, then load the .roi file."
+                )
+                return
+
             # Parse ROI threshold text file (Min: x, Max: y)
             min_val, max_val = None, None
             try:
@@ -1063,13 +1085,13 @@ class AxisAppMixin2:
                 return
 
             # Find reference 2D image to apply threshold to
-            cur_buf = AXIS_STATE.get('CurBuf', 1)
             ref_data = AXIS_STATE['Data'][cur_buf] if (0 <= cur_buf < len(AXIS_STATE['Data'])) else None
+            ref_source = f"Buffer {cur_buf}"
             if not ref_data or ref_data.get('t') != '2d':
-                # Try finding any buffer with 2D image
                 for b in range(1, len(AXIS_STATE['Data'])):
                     if AXIS_STATE['Data'][b] and isinstance(AXIS_STATE['Data'][b], dict) and AXIS_STATE['Data'][b].get('t') == '2d':
                         ref_data = AXIS_STATE['Data'][b]
+                        ref_source = f"Buffer {b}"
                         break
 
             # If no buffer image, check active stack
@@ -1082,12 +1104,17 @@ class AxisAppMixin2:
                     'x': stk.get('x', np.arange(avg_img.shape[0])),
                     'y': stk.get('y', np.arange(avg_img.shape[1])),
                     'xl': stk.get('xl', 'X'),
-                    'yl': stk.get('yl', 'Y')
+                    'yl': stk.get('yl', 'Y'),
+                    'dl': stk.get('dl', 'Stack Average')
                 }
+                ref_source = "Active Stack Average"
 
             if not ref_data or ref_data.get('t') != '2d':
                 messagebox.showerror("Error", "No active 2D image or stack available to apply ROI threshold to.")
                 return
+
+            ref_label = ref_data.get('dl', 'Image')
+            log(f"Applying ROI Threshold [{min_val:.2f}, {max_val:.2f}] from {os.path.basename(filename)} to base image '{ref_label}' ({ref_source})")
 
             img = ref_data['d']
             mask_d = ((img >= min_val) & (img <= max_val)).astype(np.float32)

@@ -69,7 +69,12 @@ Saved ROI threshold files (`.roi`) and 2D binary mask images (`.axb`, `.png`, `.
 1. Go to **Read -> Images -> Mask / ROI File (.axb, .roi)** or **Images -> Generate Mask -> Read Saved Mask/ROI to Buffer**.
 2. Select your saved `.roi` text file or `.axb` mask image.
 3. Select which target **Buffer (1–9)** to load it into.
-4. For `.roi` files: aXis2000 parses the `Min` and `Max` threshold limits, applies them to your current 2D image or active stack, and creates a 2D binary mask image ($0.0$ / $1.0$) in the selected buffer.
+4. For `.roi` files: aXis2000 parses the `Min` and `Max` threshold limits and applies them to your active base image (or stack) to construct the 2D binary mask image ($0.0$ / $1.0$).
+
+!!! tip
+    **Base Image Requirement for `.roi` Files**:
+    - **`.axb` Mask Images** contain complete 2D spatial pixel data and can be loaded anytime into any buffer.
+    - **`.roi` Threshold Files** contain intensity limits (`Min` / `Max`), so your base 2D image (`.axb`) or stack must be opened in your buffers *before* applying the `.roi` threshold file.
 
 ---
 
