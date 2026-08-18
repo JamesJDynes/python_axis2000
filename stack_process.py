@@ -450,6 +450,7 @@ class StackProcessDialog(tk.Toplevel):
         # Energy Axis Operations
         process_submenu.add_command(label="Peak Shift Energy Cal (1-Point)", command=self.calibrate_energy)
         process_submenu.add_command(label="Set Linear Energy Grid (Start/End)", command=self.set_energy_axis)
+        process_submenu.add_command(label="Convert Energy <-> Wavelength (eV <-> nm)", command=self.convert_energy_wavelength)
         
         process_submenu.add_separator()
         
@@ -1621,6 +1622,29 @@ class StackProcessDialog(tk.Toplevel):
 
         self.update_display()
         self.update_spectrum_plot()
+
+    def convert_energy_wavelength(self):
+        """Converts the stack Z-axis between Energy (eV) and Wavelength (nm)."""
+        current_zl = self.stack_data.get('zl', 'Energy (eV)')
+        
+        with np.errstate(divide='ignore', invalid='ignore'):
+            if "nm" in current_zl.lower() or "nanometer" in current_zl.lower():
+                new_z = 1239.84193 / self.z_axis
+                new_zl = "Energy (eV)"
+            else:
+                new_z = 1239.84193 / self.z_axis
+                new_zl = "Wavelength (nm)"
+            new_z[~np.isfinite(new_z)] = 0.0
+
+        self.z_axis = new_z
+        self.stack_data['z'] = new_z
+        self.stack_data['zl'] = new_zl
+        
+        self.reset_export_ranges()
+        
+        from axis_log import log
+        log(f"Converted stack Z-axis to {new_zl}")
+        messagebox.showinfo("Success", f"Converted stack Z-axis to {new_zl}.")
 
     def get_export_params(self):
         """Returns the current min/max values from the range entry fields."""

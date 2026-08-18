@@ -1165,6 +1165,98 @@ class AxisAppMixin2:
         log(f"Loaded Mask/ROI from {filename} into Buffer {buf_num}")
         messagebox.showinfo("Success", f"Loaded Mask/ROI into Buffer {buf_num}.")
 
+    def _convert_energy_wavelength(self):
+        """Converts 1D spectrum X-axis or 3D Stack Z-axis between Energy (eV) and Wavelength (nm / Å)."""
+        cur_buf = AXIS_STATE.get('CurBuf', 0)
+        spc = AXIS_STATE['Data'][cur_buf] if (0 <= cur_buf < len(AXIS_STATE['Data'])) else None
+        stack = AXIS_STATE.get('Stack')
+
+        if not spc and not stack:
+            messagebox.showwarning("Convert Energy / Wavelength", "No active 1D spectrum or 3D stack loaded.")
+            return
+
+        dlg = tk.Toplevel(self.master)
+        dlg.title("Convert Energy <-> Wavelength")
+        dlg.geometry("400x260")
+        dlg.resizable(False, False)
+        dlg.attributes('-topmost', True)
+
+        tk.Label(dlg, text="Convert X / Z Axis Scale", font=("Arial", 11, "bold"), fg="#1565c0").pack(pady=(12, 5))
+
+        target_desc = ""
+        current_xl = "Energy (eV)"
+        if spc and spc.get('t') == '1d':
+            current_xl = spc.get('xl', 'Energy (eV)')
+            target_desc = f"1D Spectrum in Buffer {cur_buf} ({spc.get('dl', 'Spectrum')})"
+        elif stack:
+            current_xl = stack.get('zl', 'Energy (eV)')
+            target_desc = f"Active 3D Stack ({stack.get('dl', 'Stack')})"
+
+        tk.Label(dlg, text=f"Target: {target_desc}\nCurrent Axis Unit: {current_xl}", font=("Arial", 8), fg="gray20").pack(pady=2)
+
+        unit_var = tk.StringVar(value="nm")
+        if "nm" in current_xl.lower() or "nanometer" in current_xl.lower():
+            unit_var.set("ev")
+        elif "å" in current_xl.lower() or "ang" in current_xl.lower():
+            unit_var.set("ev")
+
+        f_choice = tk.LabelFrame(dlg, text="Select Target Axis Units", font=("Arial", 8, "bold"))
+        f_choice.pack(fill=tk.X, padx=15, pady=10)
+
+        tk.Radiobutton(f_choice, text="Wavelength in Nanometers (nm)", variable=unit_var, value="nm", font=("Arial", 9)).pack(anchor='w', padx=10, pady=3)
+        tk.Radiobutton(f_choice, text="Wavelength in Ångström (Å)", variable=unit_var, value="ang", font=("Arial", 9)).pack(anchor='w', padx=10, pady=3)
+        tk.Radiobutton(f_choice, text="Energy in Electron-Volts (eV)", variable=unit_var, value="ev", font=("Arial", 9)).pack(anchor='w', padx=10, pady=3)
+
+        def do_convert():
+            target_unit = unit_var.get()
+
+            def transform_arr(old_arr, new_u):
+                arr = np.array(old_arr, dtype=np.float32)
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    if new_u == "nm":
+                        new_arr = 1239.84193 / arr
+                        lbl = "Wavelength (nm)"
+                    elif new_u == "ang":
+                        new_arr = 12398.4193 / arr
+                        lbl = "Wavelength (Å)"
+                    else: # ev
+                        new_arr = 1239.84193 / arr
+                        lbl = "Energy (eV)"
+                    new_arr[~np.isfinite(new_arr)] = 0.0
+                return new_arr, lbl
+
+            converted_items = []
+            if spc and spc.get('t') == '1d':
+                old_x = spc.get('x', [])
+                if len(old_x) > 0:
+                    new_x, lbl = transform_arr(old_x, target_unit)
+                    spc['x'] = new_x
+                    spc['xl'] = lbl
+                    spc['dl'] = f"{spc.get('dl', 'Spectrum')} [{lbl}]"
+                    converted_items.append(f"Buffer {cur_buf} 1D Spectrum -> {lbl}")
+
+            if stack:
+                old_z = stack.get('z', np.arange(stack['d'].shape[2]))
+                if len(old_z) > 0:
+                    new_z, lbl = transform_arr(old_z, target_unit)
+                    stack['z'] = new_z
+                    stack['zl'] = lbl
+                    converted_items.append(f"3D Stack Z-Axis -> {lbl}")
+
+            dlg.destroy()
+            from plotbuf import PlotBuf
+            self._update_buffer_labels()
+            self._update_thumbnails()
+            PlotBuf(cur_buf)
+            msg_text = "\n".join(converted_items) if converted_items else "Converted scale successfully."
+            log(f"Energy/Wavelength Conversion: {msg_text}")
+            messagebox.showinfo("Conversion Complete", f"Successfully converted axis units:\n\n{msg_text}")
+
+        btn_f = tk.Frame(dlg)
+        btn_f.pack(pady=5)
+        tk.Button(btn_f, text="Convert", command=do_convert, bg="#c8e6c9", font=("Arial", 9, "bold"), width=12).pack(side=tk.LEFT, padx=5)
+        tk.Button(btn_f, text="Cancel", command=dlg.destroy, width=10).pack(side=tk.LEFT, padx=5)
+
     def _open_stack_align(self):
         """Opens the Stack Alignment dialog."""
         stack = AXIS_STATE.get('Stack')
@@ -2447,9 +2539,12 @@ class AxisAppMixin2:
         spectra_ops_menu.add_command(label="Integrate", command=self._integrate_spectrum)
         spectra_ops_menu.add_command(label="Differentiate", command=self._differentiate_spectrum)
         spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
+        spectra_ops_menu.add_separator()
+        spectra_ops_menu.add_command(label="Convert Energy <-> Wavelength (eV <-> nm)", command=self._convert_energy_wavelength)
         spectra_truncate_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Truncate", menu=spectra_truncate_menu)
         spectra_truncate_menu.add_command(label="Range (Select 2 points)", command=self._truncate_spectra_start)
         spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
+        spectra_menu.add_command(label="Convert Energy <-> Wavelength (eV <-> nm)", command=self._convert_energy_wavelength)
         spectra_menu.add_command(label="View Metadata", command=self._view_metadata)
 
         # 9. Display Menu
