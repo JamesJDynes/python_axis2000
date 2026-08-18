@@ -2502,8 +2502,6 @@ class AxisAppMixin2:
         spectra_ops_menu.add_command(label="Integrate", command=self._integrate_spectrum)
         spectra_ops_menu.add_command(label="Differentiate", command=self._differentiate_spectrum)
         spectra_ops_menu.add_command(label="Delete points", command=self._delete_points_start)
-        spectra_ops_menu.add_separator()
-        spectra_ops_menu.add_command(label="Convert Energy <-> Wavelength (eV <-> nm)", command=self._convert_energy_wavelength)
         spectra_truncate_menu = tk.Menu(spectra_menu, tearoff=0); spectra_menu.add_cascade(label="Truncate", menu=spectra_truncate_menu)
         spectra_truncate_menu.add_command(label="Range (Select 2 points)", command=self._truncate_spectra_start)
         spectra_menu.add_command(label="Calibration", command=self._open_calibration_dialog)
