@@ -2146,9 +2146,20 @@ class AxisAppMixin2:
             canvas_yz.draw_idle()
 
     def _on_zoom_select(self, eclick, erelease):
-        x1, y1 = eclick.xdata, eclick.ydata; x2, y2 = erelease.xdata, erelease.ydata
+        x1, y1 = eclick.xdata, eclick.ydata
+        x2, y2 = erelease.xdata, erelease.ydata
+        if x1 is None or x2 is None or y1 is None or y2 is None:
+            if AXIS_STATE.get('rectangle_selector'):
+                try: AXIS_STATE['rectangle_selector'].set_active(False)
+                except: pass
+                AXIS_STATE['rectangle_selector'] = None
+            AXIS_STATE['zoom_mode_active'] = False
+            return
         AXIS_STATE['Xrng'], AXIS_STATE['Yrng'] = sorted([x1, x2]), sorted([y1, y2])
-        AXIS_STATE['rectangle_selector'].set_active(False); AXIS_STATE['rectangle_selector'] = None
+        if AXIS_STATE.get('rectangle_selector'):
+            try: AXIS_STATE['rectangle_selector'].set_active(False)
+            except: pass
+            AXIS_STATE['rectangle_selector'] = None
         AXIS_STATE['zoom_mode_active'] = False # Reset flag
         AXIS_STATE['canvas_main'].draw_idle(); PlotBuf(AXIS_STATE['CurBuf']); self._update_zoom_fields()
         log(f"Zoom selected: X[{x1:.2f}, {x2:.2f}], Y[{y1:.2f}, {y2:.2f}]")

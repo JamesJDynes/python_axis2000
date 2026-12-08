@@ -101,7 +101,12 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                     for line in target_ax.get_lines():
                         line.set_label(f"Buf {buf_num}")
                     
-                    max_primary = np.max(d) if len(d) > 0 else 1.0
+                    min_primary = np.nanmin(d) if len(d) > 0 else 0.0
+                    max_primary = np.nanmax(d) if len(d) > 0 else 1.0
+                    range_primary = max_primary - min_primary
+                    if range_primary == 0:
+                        range_primary = 1.0
+
                     for buf_idx in overplot_list:
                         s_over = AXIS_STATE['Data'][buf_idx]
                         if s_over and s_over.get('t') == '1d':
@@ -124,9 +129,12 @@ def PlotBuf(buf_num, target_ax=None, target_canvas=None):
                                  d_min = np.min(d_s)
                                  d_plot = d_s - d_min + offset
                             elif rescale:
-                                max_s = np.max(d_s) if len(d_s) > 0 else 1.0
-                                if max_s != 0:
-                                    d_plot = d_s * (max_primary / max_s)
+                                min_s = np.nanmin(d_s) if len(d_s) > 0 else 0.0
+                                max_s = np.nanmax(d_s) if len(d_s) > 0 else 1.0
+                                range_s = max_s - min_s
+                                if range_s == 0:
+                                    range_s = 1.0
+                                d_plot = ((d_s - min_s) / range_s) * range_primary + min_primary
                             
                             c_over = BUFFER_COLORS.get(buf_idx, 'blue')
                             target_ax.plot(x_s, d_plot, plot_style, label=f"Buf {buf_idx}", color=c_over)

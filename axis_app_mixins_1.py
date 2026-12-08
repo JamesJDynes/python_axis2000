@@ -88,6 +88,9 @@ class AxisAppMixin1:
 
         if mode == "standard":
             # For standard mode, reset configs of selected buffers to standard
+            AXIS_STATE['overplot_mode'] = None
+            AXIS_STATE['overplot_buffers'] = []
+            AXIS_STATE['overplot_clicks'] = []
             AXIS_STATE['overplot_list'] = selected_buffers
             AXIS_STATE['overplot_configs'] = {
                 b: {'offset': 0, 'scale_factor': None, 'rescale': rescale}
